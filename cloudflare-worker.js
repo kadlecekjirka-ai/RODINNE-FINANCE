@@ -11,7 +11,7 @@ const out=(v,status=200)=>Response.json(v,{status,headers});
 const path=new URL(req.url).pathname;
 if(req.method==='OPTIONS')return new Response(null,{status:204,headers});
 if(!env.AUTH_SECRET||env.AUTH_SECRET.length<32)return out({error:'Configuration'},503);
-if(path==='/'&&req.method==='GET')return out({version:'1.8.2-expenses'});
+if(path==='/'&&req.method==='GET')return out({version:'1.8.3-settings'});
 const db=env.DB;
 try{
 if(req.method==='POST'&&['/setup','/login'].includes(path)){
@@ -40,6 +40,24 @@ const hash=await digest(env.AUTH_SECRET+token);
 const u=await db.prepare('SELECT u.id,u.email,u.name,m.role,m.household_id FROM sessions s JOIN users u ON u.id=s.user_id JOIN members m ON m.user_id=u.id WHERE s.token_hash=? AND s.expires_at>? AND u.active=1').bind(hash,Date.now()).first();
 if(!u)return out({error:'Unauthorized'},401);
 if(path==='/me'&&req.method==='GET')return out(u);
+if(path==='/sync/settings'&&['GET','POST'].includes(req.method)){
+const tables=['categories','budgets','plans','shopping'];
+if(req.method==='GET'){
+const result={};for(const t of tables)result[t]=await db.prepare("SELECT data,version FROM "+t+" WHERE household_id=? AND id='shared-v1'").bind(u.household_id).first();
+return out(result);
+}
+const raw=await req.text();if(raw.length>100000)return out({error:'Too large'},413);
+const b=JSON.parse(raw),t=b.entity,v=b.version,d=b.data;
+if(!tables.includes(t)||!Number.isSafeInteger(v)||v<0)return out({error:'Invalid entity'},400);
+if(t==='budgets'?(!d||typeof d!=='object'||Array.isArray(d)||Object.entries(d).some(([k,n])=>k.length>200||typeof n!=='number'||!Number.isFinite(n)||n<0)):(!Array.isArray(d)||d.length>2000))return out({error:'Invalid data'},400);
+if(t==='categories'&&d.some(x=>typeof x!=='string'||x.length>200))return out({error:'Invalid category'},400);
+if(['plans','shopping'].includes(t)&&d.some(x=>!x||typeof x!=='object'||typeof x.id!=='string'||!/^[a-f0-9-]{36}$/i.test(x.id)))return out({error:'Invalid item'},400);
+const data=JSON.stringify(d);let row;
+if(v===0)row=await db.prepare("INSERT INTO "+t+"(household_id,id,data,version,deleted) VALUES(?,'shared-v1',?,1,0) ON CONFLICT(household_id,id) DO NOTHING RETURNING version").bind(u.household_id,data).first();
+else row=await db.prepare("UPDATE "+t+" SET data=?,version=version+1 WHERE household_id=? AND id='shared-v1' AND version=? RETURNING version").bind(data,u.household_id,v).first();
+if(!row)return out({error:'Version conflict'},409);return out(row);
+}
+
 if(path==='/sync/expenses'&&req.method==='GET'){
 const rows=await db.prepare("SELECT id,data,version,deleted FROM expenses WHERE household_id=? AND id NOT LIKE 'test-sync-%' AND id>? ORDER BY id LIMIT 200").bind(u.household_id,new URL(req.url).searchParams.get('after')||'').all();
 return out(rows.results.map(r=>({...r,data:JSON.parse(r.data)})));
