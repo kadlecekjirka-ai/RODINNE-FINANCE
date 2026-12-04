@@ -11,7 +11,7 @@ const out=(v,status=200)=>Response.json(v,{status,headers});
 const path=new URL(req.url).pathname;
 if(req.method==='OPTIONS')return new Response(null,{status:204,headers});
 if(!env.AUTH_SECRET||env.AUTH_SECRET.length<32)return out({error:'Configuration'},503);
-if(path==='/'&&req.method==='GET')return out({version:'1.8-auth-members'});
+if(path==='/'&&req.method==='GET')return out({version:'1.8.2-test'});
 const db=env.DB;
 try{
 if(req.method==='POST'&&['/setup','/login'].includes(path)){
@@ -40,6 +40,22 @@ const hash=await digest(env.AUTH_SECRET+token);
 const u=await db.prepare('SELECT u.id,u.email,u.name,m.role,m.household_id FROM sessions s JOIN users u ON u.id=s.user_id JOIN members m ON m.user_id=u.id WHERE s.token_hash=? AND s.expires_at>? AND u.active=1').bind(hash,Date.now()).first();
 if(!u)return out({error:'Unauthorized'},401);
 if(path==='/me'&&req.method==='GET')return out(u);
+if(path==='/sync/test'&&req.method==='GET'){
+const rows=await db.prepare("SELECT id,data,version,deleted FROM expenses WHERE household_id=? AND id LIKE 'test-sync-%' ORDER BY id LIMIT 200").bind(u.household_id).all();
+return out(rows.results.map(r=>({...r,data:JSON.parse(r.data)})));
+}
+if(path==='/sync/test'&&req.method==='POST'){
+const raw=await req.text();if(raw.length>4096)return out({error:'Too large'},413);
+const b=JSON.parse(raw),id=String(b.id||''),v=b.version;
+if(!/^test-sync-[a-f0-9-]{36}$/.test(id)||!Number.isSafeInteger(v)||v<0||typeof b.deleted!=='boolean'||typeof b.label!=='string'||b.label.length>120||typeof b.amount!=='number'||!Number.isFinite(b.amount)||b.amount<0||b.amount>1000000)return out({error:'Invalid test record'},400);
+const data=JSON.stringify({label:b.label,amount:b.amount});
+let row;
+if(v===0&&!b.deleted)row=await db.prepare("INSERT INTO expenses(household_id,id,data,version,updated_by,deleted) VALUES(?,?,?,1,?,0) ON CONFLICT(household_id,id) DO NOTHING RETURNING version").bind(u.household_id,id,data,u.id).first();
+else if(v>0)row=await db.prepare("UPDATE expenses SET data=?,version=version+1,updated_at=CURRENT_TIMESTAMP,updated_by=?,deleted=? WHERE household_id=? AND id=? AND version=? AND deleted=0 RETURNING version").bind(data,u.id,b.deleted?1:0,u.household_id,id,v).first();
+if(!row)return out({error:'Version conflict'},409);
+return out(row);
+}
+
 if(path==='/members'&&req.method==='POST'){
 if(u.role!=='admin')return out({error:'Forbidden'},403);
 const raw=await req.text();if(raw.length>8192)return out({error:'Request too large'},413);
