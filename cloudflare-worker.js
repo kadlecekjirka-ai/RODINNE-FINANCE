@@ -1,0 +1,46 @@
+const enc=new TextEncoder();
+const hex=b=>Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,'0')).join('');
+const random=()=>hex(crypto.getRandomValues(new Uint8Array(32)));
+async function digest(s){return hex(await crypto.subtle.digest('SHA-256',enc.encode(s)))}
+async function password(p,s){const k=await crypto.subtle.importKey('raw',enc.encode(p),'PBKDF2',false,['deriveBits']);return hex(await crypto.subtle.deriveBits({name:'PBKDF2',salt:enc.encode(s),iterations:100000,hash:'SHA-256'},k,256))}
+function equal(a,b){if(typeof a!=='string'||typeof b!=='string'||a.length!==b.length)return false;let d=0;for(let i=0;i<a.length;i++)d|=a.charCodeAt(i)^b.charCodeAt(i);return d===0}
+export default {async fetch(req,env){
+const origin='https://kadlecekjirka-ai.github.io';
+const headers={'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Headers':'Content-Type, Authorization','Access-Control-Allow-Methods':'GET, POST, OPTIONS','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
+const out=(v,status=200)=>Response.json(v,{status,headers});
+const path=new URL(req.url).pathname;
+if(req.method==='OPTIONS')return new Response(null,{status:204,headers});
+if(!env.AUTH_SECRET||env.AUTH_SECRET.length<32)return out({error:'Configuration'},503);
+if(path==='/'&&req.method==='GET')return out({version:'1.8-auth'});
+const db=env.DB;
+try{
+if(req.method==='POST'&&['/setup','/login'].includes(path)){
+const raw=await req.text();if(raw.length>8192)return out({error:'Request too large'},413);
+const b=JSON.parse(raw);const email=String(b.email||'').trim().toLowerCase(),p=String(b.password||'');
+if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.length>254||p.length<12||p.length>256)return out({error:'Invalid credentials'},400);
+if(path==='/setup'){
+if(!env.SETUP_SECRET||env.SETUP_SECRET.length<32||!equal(await digest(String(b.setup||'')),await digest(env.SETUP_SECRET)))return out({error:'Unauthorized'},401);
+const id=crypto.randomUUID(),salt=random(),hash=await password(p,salt);
+await db.batch([db.prepare("INSERT INTO households(id,name) VALUES('family','Rodinne finance')"),db.prepare('INSERT INTO users(id,email,name,password_hash,password_salt) VALUES(?,?,?,?,?)').bind(id,email,String(b.name||'Administrator').slice(0,100),hash,salt),db.prepare("INSERT INTO members(household_id,user_id,role) VALUES('family',?,'admin')").bind(id)]);
+return out({created:true},201);
+}
+const now=Date.now(),key=await digest('login:'+email);
+const attempt=await db.prepare("INSERT INTO auth_attempts(identifier,attempts,window_start,blocked_until) VALUES(?,1,?,0) ON CONFLICT(identifier) DO UPDATE SET attempts=CASE WHEN window_start<? THEN 1 ELSE attempts+1 END,window_start=CASE WHEN window_start<? THEN excluded.window_start ELSE window_start END RETURNING attempts").bind(key,now,now-900000,now-900000).first();
+if(attempt.attempts>5)return out({error:'Try later'},429);
+const u=await db.prepare('SELECT * FROM users WHERE email=? AND active=1').bind(email).first();
+const hash=await password(p,u?.password_salt||'dummy-salt');
+if(!u||!equal(hash,u.password_hash))return out({error:'Invalid credentials'},401);
+await db.prepare('DELETE FROM auth_attempts WHERE identifier=?').bind(key).run();
+const token=random();await db.prepare('INSERT INTO sessions(id,user_id,token_hash,expires_at) VALUES(?,?,?,?)').bind(crypto.randomUUID(),u.id,await digest(env.AUTH_SECRET+token),now+2592000000).run();
+return out({token});
+}
+const token=(req.headers.get('Authorization')||'').replace(/^Bearer /,'');
+if(!/^[a-f0-9]{64}$/.test(token))return out({error:'Unauthorized'},401);
+const hash=await digest(env.AUTH_SECRET+token);
+const u=await db.prepare('SELECT u.id,u.email,u.name,m.role,m.household_id FROM sessions s JOIN users u ON u.id=s.user_id JOIN members m ON m.user_id=u.id WHERE s.token_hash=? AND s.expires_at>? AND u.active=1').bind(hash,Date.now()).first();
+if(!u)return out({error:'Unauthorized'},401);
+if(path==='/me'&&req.method==='GET')return out(u);
+if(path==='/logout'&&req.method==='POST'){await db.prepare('DELETE FROM sessions WHERE token_hash=?').bind(hash).run();return out({ok:true})}
+return out({error:'Not found'},404);
+}catch{return out({error:'Request failed'},400)}
+}};
