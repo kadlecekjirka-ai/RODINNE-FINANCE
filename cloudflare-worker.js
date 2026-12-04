@@ -11,7 +11,7 @@ const out=(v,status=200)=>Response.json(v,{status,headers});
 const path=new URL(req.url).pathname;
 if(req.method==='OPTIONS')return new Response(null,{status:204,headers});
 if(!env.AUTH_SECRET||env.AUTH_SECRET.length<32)return out({error:'Configuration'},503);
-if(path==='/'&&req.method==='GET')return out({version:'1.8.4-receipts'});
+if(path==='/'&&req.method==='GET')return out({version:'1.8.4.3-receipts'});
 const db=env.DB;
 try{
 if(req.method==='POST'&&['/setup','/login'].includes(path)){
@@ -52,7 +52,7 @@ const data=JSON.stringify(d),hash=d.hash||null;let row;
 if(v===0&&!b.deleted){if(hash&&await db.prepare("SELECT id FROM receipts WHERE household_id=? AND file_hash=? AND deleted=0").bind(u.household_id,hash).first())return out({error:'Duplicate receipt'},409);
 row=await db.prepare("INSERT INTO receipts(household_id,id,data,file_hash,version,updated_by,deleted) VALUES(?,?,?,?,1,?,0) ON CONFLICT(household_id,id) DO NOTHING RETURNING version").bind(u.household_id,id,data,hash,u.id).first();}
 else if(v>0)row=await db.prepare("UPDATE receipts SET data=?,version=version+1,deleted=?,updated_by=?,updated_at=CURRENT_TIMESTAMP WHERE household_id=? AND id=? AND version=? AND deleted=0 RETURNING version").bind(data,b.deleted?1:0,u.id,u.household_id,id,v).first();
-if(!row)return out({error:'Version conflict'},409);return out(row);
+if(!row)return out({error:'Version conflict'},409);if(b.deleted)await env.RECEIPTS.delete(u.household_id+'/'+id);return out(row);
 }
 if(path.startsWith('/receipt-file/')&&['GET','POST'].includes(req.method)){
 const id=path.slice(14);if(!/^[a-f0-9-]{36}$/i.test(id))return out({error:'Invalid id'},400);
@@ -64,6 +64,7 @@ if(Number(req.headers.get('Content-Length'))>10000000)return out({error:'Too lar
 const reader=req.body.getReader(),chunks=[];let size=0;for(;;){const x=await reader.read();if(x.done)break;size+=x.value.length;if(size>10000000){await reader.cancel();return out({error:'Too large'},413)}chunks.push(x.value)}
 const bytes=new Uint8Array(size);let offset=0;for(const c of chunks){bytes.set(c,offset);offset+=c.length}
 if(!row.file_hash||hex(await crypto.subtle.digest('SHA-256',bytes))!==row.file_hash)return out({error:'Hash mismatch'},400);
+let used=0,cursor;do{const page=await env.RECEIPTS.list({prefix:u.household_id+'/',cursor});for(const obj of page.objects)if(obj.key!==key)used+=obj.size;cursor=page.truncated?page.cursor:undefined;}while(cursor);if(used+size>5000000000)return out({error:'Storage limit'},413);
 await env.RECEIPTS.put(key,bytes,{httpMetadata:{contentType:type}});await db.prepare("UPDATE receipts SET storage_key=? WHERE household_id=? AND id=?").bind(key,u.household_id,id).run();return out({stored:true});
 }
 
@@ -99,6 +100,7 @@ if(typeof d.amount!=='number'||!Number.isFinite(d.amount)||d.amount<=0||d.amount
 clean.amount=d.amount;clean.date=d.date;
 for(const k of ['cat','note','type','person']){if(typeof (d[k]??'')!=='string'||(d[k]??'').length>2000)return out({error:'Invalid field'},400);clean[k]=d[k]??'';}
 }
+if(!b.deleted&&d.receiptId){if(typeof d.receiptId!=='string'||!/^[a-f0-9-]{36}$/i.test(d.receiptId))return out({error:'Invalid receipt link'},400);clean.receiptId=d.receiptId;}
 const data=JSON.stringify(clean);let row;
 if(v===0&&!b.deleted)row=await db.prepare("INSERT INTO expenses(household_id,id,data,version,updated_by,deleted) VALUES(?,?,?,1,?,0) ON CONFLICT(household_id,id) DO NOTHING RETURNING version").bind(u.household_id,id,data,u.id).first();
 else if(v>0)row=await db.prepare("UPDATE expenses SET data=?,version=version+1,updated_at=CURRENT_TIMESTAMP,updated_by=?,deleted=? WHERE household_id=? AND id=? AND version=? AND deleted=0 RETURNING version").bind(data,u.id,b.deleted?1:0,u.household_id,id,v).first();
