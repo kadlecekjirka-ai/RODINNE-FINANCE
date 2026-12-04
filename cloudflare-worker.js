@@ -11,7 +11,7 @@ const out=(v,status=200)=>Response.json(v,{status,headers});
 const path=new URL(req.url).pathname;
 if(req.method==='OPTIONS')return new Response(null,{status:204,headers});
 if(!env.AUTH_SECRET||env.AUTH_SECRET.length<32)return out({error:'Configuration'},503);
-if(path==='/'&&req.method==='GET')return out({version:'1.8.2-test'});
+if(path==='/'&&req.method==='GET')return out({version:'1.8.2-expenses'});
 const db=env.DB;
 try{
 if(req.method==='POST'&&['/setup','/login'].includes(path)){
@@ -40,6 +40,27 @@ const hash=await digest(env.AUTH_SECRET+token);
 const u=await db.prepare('SELECT u.id,u.email,u.name,m.role,m.household_id FROM sessions s JOIN users u ON u.id=s.user_id JOIN members m ON m.user_id=u.id WHERE s.token_hash=? AND s.expires_at>? AND u.active=1').bind(hash,Date.now()).first();
 if(!u)return out({error:'Unauthorized'},401);
 if(path==='/me'&&req.method==='GET')return out(u);
+if(path==='/sync/expenses'&&req.method==='GET'){
+const rows=await db.prepare("SELECT id,data,version,deleted FROM expenses WHERE household_id=? AND id NOT LIKE 'test-sync-%' AND id>? ORDER BY id LIMIT 200").bind(u.household_id,new URL(req.url).searchParams.get('after')||'').all();
+return out(rows.results.map(r=>({...r,data:JSON.parse(r.data)})));
+}
+if(path==='/sync/expenses'&&req.method==='POST'){
+const raw=await req.text();if(raw.length>16000)return out({error:'Too large'},413);
+const b=JSON.parse(raw),id=String(b.id||''),v=b.version,d=b.data;
+if(!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id)||!Number.isSafeInteger(v)||v<0||typeof b.deleted!=='boolean'||!d||typeof d!=='object')return out({error:'Invalid record'},400);
+const clean={id};
+if(!b.deleted){
+if(typeof d.amount!=='number'||!Number.isFinite(d.amount)||d.amount<=0||d.amount>1e9||typeof d.date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(d.date))return out({error:'Invalid expense'},400);
+clean.amount=d.amount;clean.date=d.date;
+for(const k of ['cat','note','type','person']){if(typeof (d[k]??'')!=='string'||(d[k]??'').length>2000)return out({error:'Invalid field'},400);clean[k]=d[k]??'';}
+}
+const data=JSON.stringify(clean);let row;
+if(v===0&&!b.deleted)row=await db.prepare("INSERT INTO expenses(household_id,id,data,version,updated_by,deleted) VALUES(?,?,?,1,?,0) ON CONFLICT(household_id,id) DO NOTHING RETURNING version").bind(u.household_id,id,data,u.id).first();
+else if(v>0)row=await db.prepare("UPDATE expenses SET data=?,version=version+1,updated_at=CURRENT_TIMESTAMP,updated_by=?,deleted=? WHERE household_id=? AND id=? AND version=? AND deleted=0 RETURNING version").bind(data,u.id,b.deleted?1:0,u.household_id,id,v).first();
+if(!row)return out({error:'Version conflict'},409);
+return out(row);
+}
+
 if(path==='/sync/test'&&req.method==='GET'){
 const rows=await db.prepare("SELECT id,data,version,deleted FROM expenses WHERE household_id=? AND id LIKE 'test-sync-%' ORDER BY id LIMIT 200").bind(u.household_id).all();
 return out(rows.results.map(r=>({...r,data:JSON.parse(r.data)})));
