@@ -11,7 +11,7 @@ const out=(v,status=200)=>Response.json(v,{status,headers});
 const path=new URL(req.url).pathname;
 if(req.method==='OPTIONS')return new Response(null,{status:204,headers});
 if(!env.AUTH_SECRET||env.AUTH_SECRET.length<32)return out({error:'Configuration'},503);
-if(path==='/'&&req.method==='GET')return out({version:'1.8.3-settings'});
+if(path==='/'&&req.method==='GET')return out({version:'1.8.4-receipts'});
 const db=env.DB;
 try{
 if(req.method==='POST'&&['/setup','/login'].includes(path)){
@@ -40,6 +40,33 @@ const hash=await digest(env.AUTH_SECRET+token);
 const u=await db.prepare('SELECT u.id,u.email,u.name,m.role,m.household_id FROM sessions s JOIN users u ON u.id=s.user_id JOIN members m ON m.user_id=u.id WHERE s.token_hash=? AND s.expires_at>? AND u.active=1').bind(hash,Date.now()).first();
 if(!u)return out({error:'Unauthorized'},401);
 if(path==='/me'&&req.method==='GET')return out(u);
+if(path==='/sync/receipts'&&req.method==='GET'){
+const rows=await db.prepare("SELECT id,data,version,deleted,file_hash,storage_key FROM receipts WHERE household_id=? AND id>? ORDER BY id LIMIT 100").bind(u.household_id,new URL(req.url).searchParams.get('after')||'').all();return out(rows.results.map(r=>({...r,data:JSON.parse(r.data)})));
+}
+if(path==='/sync/receipts'&&req.method==='POST'){
+const raw=await req.text();if(raw.length>150000)return out({error:'Too large'},413);
+const b=JSON.parse(raw),id=b.id,v=b.version,d=b.data;
+if(!/^[a-f0-9-]{36}$/i.test(id)||!Number.isSafeInteger(v)||v<0||typeof b.deleted!=='boolean'||!d||d.id!==id)return out({error:'Invalid receipt'},400);
+if(!b.deleted&&(!Array.isArray(d.items)||d.items.length>1000||typeof d.shop!=='string'||typeof d.date!=='string'||!Number.isFinite(d.total)||d.total<=0||!/^([a-f0-9]{64})?$/.test(d.hash||'')))return out({error:'Invalid receipt data'},400);
+const data=JSON.stringify(d),hash=d.hash||null;let row;
+if(v===0&&!b.deleted){if(hash&&await db.prepare("SELECT id FROM receipts WHERE household_id=? AND file_hash=? AND deleted=0").bind(u.household_id,hash).first())return out({error:'Duplicate receipt'},409);
+row=await db.prepare("INSERT INTO receipts(household_id,id,data,file_hash,version,updated_by,deleted) VALUES(?,?,?,?,1,?,0) ON CONFLICT(household_id,id) DO NOTHING RETURNING version").bind(u.household_id,id,data,hash,u.id).first();}
+else if(v>0)row=await db.prepare("UPDATE receipts SET data=?,version=version+1,deleted=?,updated_by=?,updated_at=CURRENT_TIMESTAMP WHERE household_id=? AND id=? AND version=? AND deleted=0 RETURNING version").bind(data,b.deleted?1:0,u.id,u.household_id,id,v).first();
+if(!row)return out({error:'Version conflict'},409);return out(row);
+}
+if(path.startsWith('/receipt-file/')&&['GET','POST'].includes(req.method)){
+const id=path.slice(14);if(!/^[a-f0-9-]{36}$/i.test(id))return out({error:'Invalid id'},400);
+const row=await db.prepare("SELECT file_hash,storage_key FROM receipts WHERE household_id=? AND id=? AND deleted=0").bind(u.household_id,id).first();if(!row)return out({error:'Not found'},404);
+const key=u.household_id+'/'+id;
+if(req.method==='GET'){const obj=await env.RECEIPTS.get(key);if(!obj)return out({error:'Not found'},404);return new Response(obj.body,{headers:{...headers,'Content-Type':'application/octet-stream','Content-Disposition':'attachment'}});}
+const type=req.headers.get('Content-Type');if(!['image/jpeg','image/png','image/webp','application/pdf'].includes(type))return out({error:'Unsupported format'},415);
+if(Number(req.headers.get('Content-Length'))>10000000)return out({error:'Too large'},413);
+const reader=req.body.getReader(),chunks=[];let size=0;for(;;){const x=await reader.read();if(x.done)break;size+=x.value.length;if(size>10000000){await reader.cancel();return out({error:'Too large'},413)}chunks.push(x.value)}
+const bytes=new Uint8Array(size);let offset=0;for(const c of chunks){bytes.set(c,offset);offset+=c.length}
+if(!row.file_hash||hex(await crypto.subtle.digest('SHA-256',bytes))!==row.file_hash)return out({error:'Hash mismatch'},400);
+await env.RECEIPTS.put(key,bytes,{httpMetadata:{contentType:type}});await db.prepare("UPDATE receipts SET storage_key=? WHERE household_id=? AND id=?").bind(key,u.household_id,id).run();return out({stored:true});
+}
+
 if(path==='/sync/settings'&&['GET','POST'].includes(req.method)){
 const tables=['categories','budgets','plans','shopping'];
 if(req.method==='GET'){
