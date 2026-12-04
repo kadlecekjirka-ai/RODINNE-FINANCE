@@ -11,7 +11,7 @@ const out=(v,status=200)=>Response.json(v,{status,headers});
 const path=new URL(req.url).pathname;
 if(req.method==='OPTIONS')return new Response(null,{status:204,headers});
 if(!env.AUTH_SECRET||env.AUTH_SECRET.length<32)return out({error:'Configuration'},503);
-if(path==='/'&&req.method==='GET')return out({version:'1.8-auth'});
+if(path==='/'&&req.method==='GET')return out({version:'1.8-auth-members'});
 const db=env.DB;
 try{
 if(req.method==='POST'&&['/setup','/login'].includes(path)){
@@ -40,6 +40,20 @@ const hash=await digest(env.AUTH_SECRET+token);
 const u=await db.prepare('SELECT u.id,u.email,u.name,m.role,m.household_id FROM sessions s JOIN users u ON u.id=s.user_id JOIN members m ON m.user_id=u.id WHERE s.token_hash=? AND s.expires_at>? AND u.active=1').bind(hash,Date.now()).first();
 if(!u)return out({error:'Unauthorized'},401);
 if(path==='/me'&&req.method==='GET')return out(u);
+if(path==='/members'&&req.method==='POST'){
+if(u.role!=='admin')return out({error:'Forbidden'},403);
+const raw=await req.text();if(raw.length>8192)return out({error:'Request too large'},413);
+const b=JSON.parse(raw),email=String(b.email||'').trim().toLowerCase(),p=String(b.password||''),name=String(b.name||'').trim();
+if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.length>254||p.length<12||p.length>256||!name||name.length>100)return out({error:'Invalid input'},400);
+const id=crypto.randomUUID(),salt=random(),ph=await password(p,salt);
+await db.batch([db.prepare('INSERT INTO users(id,email,name,password_hash,password_salt) VALUES(?,?,?,?,?)').bind(id,email,name,ph,salt),db.prepare("INSERT INTO members(household_id,user_id,role) VALUES(?,?,'member')").bind(u.household_id,id)]);
+return out({created:true},201);
+}
+if(path==='/members'&&req.method==='GET'){
+if(u.role!=='admin')return out({error:'Forbidden'},403);
+return out((await db.prepare('SELECT u.id,u.name,u.email,m.role FROM users u JOIN members m ON m.user_id=u.id WHERE m.household_id=?').bind(u.household_id).all()).results);
+}
+
 if(path==='/logout'&&req.method==='POST'){await db.prepare('DELETE FROM sessions WHERE token_hash=?').bind(hash).run();return out({ok:true})}
 return out({error:'Not found'},404);
 }catch{return out({error:'Request failed'},400)}
