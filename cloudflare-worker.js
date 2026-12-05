@@ -11,9 +11,23 @@ const out=(v,status=200)=>Response.json(v,{status,headers});
 const path=new URL(req.url).pathname;
 if(req.method==='OPTIONS')return new Response(null,{status:204,headers});
 if(!env.AUTH_SECRET||env.AUTH_SECRET.length<32)return out({error:'Configuration'},503);
-if(path==='/'&&req.method==='GET')return out({version:'1.8.4.3-receipts'});
+if(path==='/'&&req.method==='GET')return out({version:'1.8.5-recovery'});
 const db=env.DB;
 try{
+if(path==='/admin-recovery'&&req.method==='POST'){
+if(!env.RECOVERY_SECRET||env.RECOVERY_SECRET.length<32)return out({error:'Recovery disabled'},403);
+const raw=await req.text();if(raw.length>8192)return out({error:'Too large'},413);
+const b=JSON.parse(raw);
+if(!equal(await digest(String(b.secret||'')),await digest(env.RECOVERY_SECRET)))return out({error:'Unauthorized'},401);
+const email=String(b.email||'').trim().toLowerCase(),p=String(b.password||'');
+if(p.length<12||p.length>256)return out({error:'Password length 12–256'},400);
+const u=await db.prepare("SELECT users.id FROM users JOIN members ON members.user_id=users.id WHERE users.email=? AND users.active=1 AND members.role='admin'").bind(email).first();
+if(!u)return out({error:'Admin not found'},404);
+const salt=random(),hash=await password(p,salt),marker='recovery:'+await digest(env.RECOVERY_SECRET);
+await db.batch([db.prepare("INSERT INTO auth_attempts(identifier,attempts,window_start,blocked_until) VALUES(?,1,?,0)").bind(marker,Date.now()),db.prepare("UPDATE users SET password_hash=?,password_salt=? WHERE id=?").bind(hash,salt,u.id),db.prepare("DELETE FROM sessions WHERE user_id=?").bind(u.id)]);
+return out({reset:true});
+}
+
 if(req.method==='POST'&&['/setup','/login'].includes(path)){
 const raw=await req.text();if(raw.length>8192)return out({error:'Request too large'},413);
 const b=JSON.parse(raw);const email=String(b.email||'').trim().toLowerCase(),p=String(b.password||'');
