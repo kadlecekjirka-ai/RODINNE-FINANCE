@@ -63,6 +63,23 @@ const b=JSON.parse(raw);if(typeof b.id!=='string'||!/^[a-f0-9-]{36}$/i.test(b.id
 const result=await db.prepare("DELETE FROM sessions WHERE id=? AND user_id=?").bind(b.id,u.id).run();return out({revoked:!!result.meta.changes});
 }
 
+if(path==='/password/reset-member'&&req.method==='POST'){
+if(u.role!=='admin')return out({error:'Forbidden'},403);
+const raw=await req.text();if(raw.length>8192)return out({error:'Too large'},413);
+const b=JSON.parse(raw),p=b.newPassword;
+if(typeof b.adminPassword!=='string'||b.adminPassword.length>256||typeof p!=='string'||p.length<12||p.length>256||typeof b.id!=='string'||b.id===u.id)return out({error:'Invalid request'},400);
+const now=Date.now(),key=await digest('reset-member:'+u.id);
+const attempt=await db.prepare("INSERT INTO auth_attempts(identifier,attempts,window_start,blocked_until) VALUES(?,1,?,0) ON CONFLICT(identifier) DO UPDATE SET attempts=CASE WHEN window_start<? THEN 1 ELSE attempts+1 END,window_start=CASE WHEN window_start<? THEN excluded.window_start ELSE window_start END RETURNING attempts").bind(key,now,now-900000,now-900000).first();
+if(attempt.attempts>5)return out({error:'Try later'},429);
+const admin=await db.prepare('SELECT password_hash,password_salt FROM users WHERE id=?').bind(u.id).first();
+if(!admin||!equal(await password(b.adminPassword,admin.password_salt),admin.password_hash))return out({error:'Invalid credentials'},401);
+const target=await db.prepare("SELECT users.id FROM users JOIN members ON members.user_id=users.id WHERE users.id=? AND users.active=1 AND members.household_id=? AND members.role='member'").bind(b.id,u.household_id).first();
+if(!target)return out({error:'Member not found'},404);
+const salt=random(),next=await password(p,salt);
+await db.batch([db.prepare('UPDATE users SET password_hash=?,password_salt=? WHERE id=?').bind(next,salt,target.id),db.prepare('DELETE FROM sessions WHERE user_id=?').bind(target.id)]);
+await db.prepare('DELETE FROM auth_attempts WHERE identifier=?').bind(key).run();
+return out({reset:true});
+}
 if(path==='/password/change'&&req.method==='POST'){
 const raw=await req.text();if(raw.length>8192)return out({error:'Too large'},413);
 const b=JSON.parse(raw),old=b.oldPassword,p=b.newPassword;
