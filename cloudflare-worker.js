@@ -82,6 +82,13 @@ let used=0,cursor;do{const page=await env.RECEIPTS.list({prefix:u.household_id+'
 await env.RECEIPTS.put(key,bytes,{httpMetadata:{contentType:type}});await db.prepare("UPDATE receipts SET storage_key=? WHERE household_id=? AND id=?").bind(key,u.household_id,id).run();return out({stored:true});
 }
 
+if(path==='/sync/import-seen'&&['GET','POST'].includes(req.method)){
+if(req.method==='GET'){const rows=await db.prepare("SELECT id FROM import_rules WHERE household_id=? AND id LIKE 'seen:%' AND id>? ORDER BY id LIMIT 1000").bind(u.household_id,new URL(req.url).searchParams.get('after')||'').all();return out(rows.results.map(r=>r.id));}
+const raw=await req.text();if(raw.length>80000)return out({error:'Too large'},413);
+const hashes=JSON.parse(raw);if(!Array.isArray(hashes)||hashes.length>100||hashes.some(h=>typeof h!=='string'||!/^[a-f0-9]{64}$/.test(h)))return out({error:'Invalid fingerprints'},400);
+if(hashes.length)await db.batch([...new Set(hashes)].map(h=>db.prepare("INSERT INTO import_rules(household_id,id,data,version,deleted) VALUES(?,?,'{}',1,0) ON CONFLICT(household_id,id) DO NOTHING").bind(u.household_id,'seen:'+h)));
+return out({stored:true});
+}
 if(path==='/sync/settings'&&['GET','POST'].includes(req.method)){
 const tables=['categories','budgets','plans','shopping'];
 if(req.method==='GET'){
