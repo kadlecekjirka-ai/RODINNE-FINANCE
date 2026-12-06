@@ -115,6 +115,7 @@ clean.amount=d.amount;clean.date=d.date;
 for(const k of ['cat','note','type','person']){if(typeof (d[k]??'')!=='string'||(d[k]??'').length>2000)return out({error:'Invalid field'},400);clean[k]=d[k]??'';}
 }
 if(!b.deleted&&d.receiptId){if(typeof d.receiptId!=='string'||!/^[a-f0-9-]{36}$/i.test(d.receiptId))return out({error:'Invalid receipt link'},400);clean.receiptId=d.receiptId;}
+if(!b.deleted&&d.bankCode){if(typeof d.bankCode!=='string'||!/^[a-f0-9]{64}$/.test(d.bankCode))return out({error:'Invalid transaction fingerprint'},400);clean.bankCode=d.bankCode;}
 const data=JSON.stringify(clean);let row;
 if(v===0&&!b.deleted)row=await db.prepare("INSERT INTO expenses(household_id,id,data,version,updated_by,deleted) VALUES(?,?,?,1,?,0) ON CONFLICT(household_id,id) DO NOTHING RETURNING version").bind(u.household_id,id,data,u.id).first();
 else if(v>0)row=await db.prepare("UPDATE expenses SET data=?,version=version+1,updated_at=CURRENT_TIMESTAMP,updated_by=?,deleted=? WHERE household_id=? AND id=? AND version=? AND deleted=0 RETURNING version").bind(data,u.id,b.deleted?1:0,u.household_id,id,v).first();
