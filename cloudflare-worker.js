@@ -48,12 +48,42 @@ await db.prepare('DELETE FROM auth_attempts WHERE identifier=?').bind(key).run()
 const token=random();await db.prepare('INSERT INTO sessions(id,user_id,token_hash,expires_at) VALUES(?,?,?,?)').bind(crypto.randomUUID(),u.id,await digest(env.AUTH_SECRET+token),now+2592000000).run();
 return out({token});
 }
+if(path==='/recovery/use'&&req.method==='POST'){
+const raw=await req.text();if(raw.length>8192)return out({error:'Too large'},413);
+const b=JSON.parse(raw),email=String(b.email||'').trim().toLowerCase(),code=String(b.code||'').trim().toLowerCase(),p=b.newPassword;
+if(email.length>254||!/^[a-f0-9]{64}$/.test(code)||typeof p!=='string'||p.length<12||p.length>256)return out({error:'Invalid request'},400);
+const now=Date.now(),key=await digest('recovery:'+email);
+const attempt=await db.prepare("INSERT INTO auth_attempts(identifier,attempts,window_start,blocked_until) VALUES(?,1,?,0) ON CONFLICT(identifier) DO UPDATE SET attempts=CASE WHEN window_start<? THEN 1 ELSE attempts+1 END,window_start=CASE WHEN window_start<? THEN excluded.window_start ELSE window_start END RETURNING attempts").bind(key,now,now-900000,now-900000).first();
+if(attempt.attempts>5)return out({error:'Try later'},429);
+await db.prepare('CREATE TABLE IF NOT EXISTS recovery_codes(user_id TEXT NOT NULL,code_hash TEXT NOT NULL,PRIMARY KEY(user_id,code_hash))').run();
+const admin=await db.prepare("SELECT users.id FROM users JOIN members ON members.user_id=users.id WHERE users.email=? AND users.active=1 AND members.role='admin'").bind(email).first();
+if(!admin)return out({error:'Invalid credentials'},401);
+const h=await digest(env.AUTH_SECRET+':recovery:'+code),salt=random(),next=await password(p,salt);
+const result=await db.batch([db.prepare('UPDATE users SET password_hash=?,password_salt=? WHERE id=? AND EXISTS(SELECT 1 FROM recovery_codes WHERE user_id=? AND code_hash=?)').bind(next,salt,admin.id,admin.id,h),db.prepare('DELETE FROM sessions WHERE user_id=? AND EXISTS(SELECT 1 FROM users WHERE id=? AND password_hash=?)').bind(admin.id,admin.id,next),db.prepare('DELETE FROM recovery_codes WHERE user_id=? AND code_hash=? AND EXISTS(SELECT 1 FROM users WHERE id=? AND password_hash=?)').bind(admin.id,h,admin.id,next)]);
+if(!result[0].meta.changes)return out({error:'Invalid credentials'},401);
+await db.prepare('DELETE FROM auth_attempts WHERE identifier=?').bind(key).run();return out({reset:true});
+}
 const token=(req.headers.get('Authorization')||'').replace(/^Bearer /,'');
 if(!/^[a-f0-9]{64}$/.test(token))return out({error:'Unauthorized'},401);
 const hash=await digest(env.AUTH_SECRET+token);
 const u=await db.prepare('SELECT u.id,u.email,u.name,m.role,m.household_id FROM sessions s JOIN users u ON u.id=s.user_id JOIN members m ON m.user_id=u.id WHERE s.token_hash=? AND s.expires_at>? AND u.active=1').bind(hash,Date.now()).first();
 if(!u)return out({error:'Unauthorized'},401);
 if(path==='/me'&&req.method==='GET')return out(u);
+if(path==='/recovery/generate'&&req.method==='POST'){
+if(u.role!=='admin')return out({error:'Forbidden'},403);
+const raw=await req.text();if(raw.length>2048)return out({error:'Too large'},413);
+const b=JSON.parse(raw);if(typeof b.password!=='string'||b.password.length>256)return out({error:'Invalid request'},400);
+const now=Date.now(),key=await digest('recovery-generate:'+u.id);
+const attempt=await db.prepare("INSERT INTO auth_attempts(identifier,attempts,window_start,blocked_until) VALUES(?,1,?,0) ON CONFLICT(identifier) DO UPDATE SET attempts=CASE WHEN window_start<? THEN 1 ELSE attempts+1 END,window_start=CASE WHEN window_start<? THEN excluded.window_start ELSE window_start END RETURNING attempts").bind(key,now,now-900000,now-900000).first();
+if(attempt.attempts>5)return out({error:'Try later'},429);
+const admin=await db.prepare('SELECT password_hash,password_salt FROM users WHERE id=?').bind(u.id).first();
+if(!admin||!equal(await password(b.password,admin.password_salt),admin.password_hash))return out({error:'Invalid credentials'},401);
+await db.prepare('CREATE TABLE IF NOT EXISTS recovery_codes(user_id TEXT NOT NULL,code_hash TEXT NOT NULL,PRIMARY KEY(user_id,code_hash))').run();
+const codes=Array.from({length:8},()=>random()),statements=[db.prepare('DELETE FROM recovery_codes WHERE user_id=?').bind(u.id)];
+for(const code of codes)statements.push(db.prepare('INSERT INTO recovery_codes(user_id,code_hash) VALUES(?,?)').bind(u.id,await digest(env.AUTH_SECRET+':recovery:'+code)));
+await db.batch(statements);await db.prepare('DELETE FROM auth_attempts WHERE identifier=?').bind(key).run();return out({codes});
+}
+
 if(path==='/sessions'&&req.method==='GET'){
 const rows=await db.prepare("SELECT id,device_name,created_at,expires_at,CASE WHEN token_hash=? THEN 1 ELSE 0 END AS current FROM sessions WHERE user_id=? AND expires_at>? ORDER BY created_at DESC").bind(hash,u.id,Date.now()).all();return out(rows.results);
 }
