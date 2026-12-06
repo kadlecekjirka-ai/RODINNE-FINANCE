@@ -54,6 +54,15 @@ const hash=await digest(env.AUTH_SECRET+token);
 const u=await db.prepare('SELECT u.id,u.email,u.name,m.role,m.household_id FROM sessions s JOIN users u ON u.id=s.user_id JOIN members m ON m.user_id=u.id WHERE s.token_hash=? AND s.expires_at>? AND u.active=1').bind(hash,Date.now()).first();
 if(!u)return out({error:'Unauthorized'},401);
 if(path==='/me'&&req.method==='GET')return out(u);
+if(path==='/sessions'&&req.method==='GET'){
+const rows=await db.prepare("SELECT id,device_name,created_at,expires_at,CASE WHEN token_hash=? THEN 1 ELSE 0 END AS current FROM sessions WHERE user_id=? AND expires_at>? ORDER BY created_at DESC").bind(hash,u.id,Date.now()).all();return out(rows.results);
+}
+if(path==='/sessions/revoke'&&req.method==='POST'){
+const raw=await req.text();if(raw.length>1024)return out({error:'Too large'},413);
+const b=JSON.parse(raw);if(typeof b.id!=='string'||!/^[a-f0-9-]{36}$/i.test(b.id))return out({error:'Invalid session'},400);
+const result=await db.prepare("DELETE FROM sessions WHERE id=? AND user_id=?").bind(b.id,u.id).run();return out({revoked:!!result.meta.changes});
+}
+
 if(path==='/password/change'&&req.method==='POST'){
 const raw=await req.text();if(raw.length>8192)return out({error:'Too large'},413);
 const b=JSON.parse(raw),old=b.oldPassword,p=b.newPassword;
