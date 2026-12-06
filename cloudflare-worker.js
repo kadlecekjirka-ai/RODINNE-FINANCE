@@ -89,6 +89,13 @@ const hashes=JSON.parse(raw);if(!Array.isArray(hashes)||hashes.length>100||hashe
 if(hashes.length)await db.batch([...new Set(hashes)].map(h=>db.prepare("INSERT INTO import_rules(household_id,id,data,version,deleted) VALUES(?,?,'{}',1,0) ON CONFLICT(household_id,id) DO NOTHING").bind(u.household_id,'seen:'+h)));
 return out({stored:true});
 }
+if(path==='/sync/import-rules'&&['GET','POST'].includes(req.method)){
+if(req.method==='GET'){const rows=await db.prepare("SELECT id,data FROM import_rules WHERE household_id=? AND id LIKE 'rule:%' AND id>? ORDER BY id LIMIT 500").bind(u.household_id,new URL(req.url).searchParams.get('after')||'').all();return out(rows.results.map(r=>({id:r.id,data:JSON.parse(r.data)})));}
+const raw=await req.text();if(raw.length>50000)return out({error:'Too large'},413);
+const rules=JSON.parse(raw);if(!Array.isArray(rules)||rules.length>100||rules.some(r=>!r||!/^rule:(cat|split):[a-f0-9]{64}$/.test(r.id)||!(r.id.startsWith('rule:cat:')?typeof r.data==='string'&&r.data.length<=200:typeof r.data==='number'&&Number.isFinite(r.data)&&r.data>=0&&r.data<=1e9)))return out({error:'Invalid rules'},400);
+if(rules.length)await db.batch(rules.map(r=>db.prepare("INSERT INTO import_rules(household_id,id,data,version,deleted) VALUES(?,?,?,1,0) ON CONFLICT(household_id,id) DO UPDATE SET data=excluded.data,version=import_rules.version+1").bind(u.household_id,r.id,JSON.stringify(r.data))));
+return out({stored:true});
+}
 if(path==='/sync/settings'&&['GET','POST'].includes(req.method)){
 const tables=['categories','budgets','plans','shopping'];
 if(req.method==='GET'){
