@@ -54,6 +54,22 @@ const hash=await digest(env.AUTH_SECRET+token);
 const u=await db.prepare('SELECT u.id,u.email,u.name,m.role,m.household_id FROM sessions s JOIN users u ON u.id=s.user_id JOIN members m ON m.user_id=u.id WHERE s.token_hash=? AND s.expires_at>? AND u.active=1').bind(hash,Date.now()).first();
 if(!u)return out({error:'Unauthorized'},401);
 if(path==='/me'&&req.method==='GET')return out(u);
+if(path==='/password/change'&&req.method==='POST'){
+const raw=await req.text();if(raw.length>8192)return out({error:'Too large'},413);
+const b=JSON.parse(raw),old=b.oldPassword,p=b.newPassword;
+if(typeof old!=='string'||old.length>256||typeof p!=='string'||p.length<12||p.length>256)return out({error:'Invalid password'},400);
+const now=Date.now(),key=await digest('change:'+u.id);
+const attempt=await db.prepare("INSERT INTO auth_attempts(identifier,attempts,window_start,blocked_until) VALUES(?,1,?,0) ON CONFLICT(identifier) DO UPDATE SET attempts=CASE WHEN window_start<? THEN 1 ELSE attempts+1 END,window_start=CASE WHEN window_start<? THEN excluded.window_start ELSE window_start END RETURNING attempts").bind(key,now,now-900000,now-900000).first();
+if(attempt.attempts>5)return out({error:'Try later'},429);
+const current=await db.prepare('SELECT password_hash,password_salt FROM users WHERE id=?').bind(u.id).first();
+if(!current||!equal(await password(old,current.password_salt),current.password_hash))return out({error:'Invalid credentials'},401);
+const salt=random(),next=await password(p,salt);
+const result=await db.batch([db.prepare('UPDATE users SET password_hash=?,password_salt=? WHERE id=? AND password_hash=?').bind(next,salt,u.id,current.password_hash),db.prepare('DELETE FROM sessions WHERE user_id=? AND EXISTS(SELECT 1 FROM users WHERE id=? AND password_hash=?)').bind(u.id,u.id,next)]);
+if(!result[0].meta.changes)return out({error:'Conflict'},409);
+await db.prepare('DELETE FROM auth_attempts WHERE identifier=?').bind(key).run();
+return out({changed:true});
+}
+
 if(path==='/sync/receipts'&&req.method==='GET'){
 const rows=await db.prepare("SELECT id,data,version,deleted,file_hash,storage_key FROM receipts WHERE household_id=? AND id>? ORDER BY id LIMIT 100").bind(u.household_id,new URL(req.url).searchParams.get('after')||'').all();return out(rows.results.map(r=>({...r,data:JSON.parse(r.data)})));
 }
