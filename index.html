@@ -46,6 +46,14 @@ await bootstrapVault(async ({state,store,initial})=>{
  let lockMinutes=[1,5,15,30].includes(db.lockMinutes)?db.lockMinutes:5;
  for(const n of [1,5,15,30]){const o=document.createElement('option');o.value=n;o.textContent='Zamknout po '+n+' min';lockSelect.append(o)}
  lockSelect.value=String(lockMinutes);lockButton.after(lockSelect);
+ const bioForm=document.createElement('form'),bioPassword=document.createElement('input'),bioButton=document.createElement('button'),bioStatus=document.createElement('span');
+ bioPassword.type='password';bioPassword.autocomplete='current-password';bioPassword.placeholder='Heslo trezoru';bioPassword.required=true;bioPassword.minLength=12;
+ bioButton.type='submit';bioStatus.setAttribute('role','status');
+ let bioEnabled=await store.hasBiometric();
+ const bioDraw=()=>{bioButton.textContent=bioEnabled?'Deaktivovat biometriku':'Aktivovat biometrické odemykání'};
+ bioDraw();bioForm.append(bioPassword,bioButton,bioStatus);lockSelect.after(bioForm);
+ bioForm.onsubmit=async e=>{e.preventDefault();if(locking||bioButton.disabled)return;bioButton.disabled=true;const password=bioPassword.value;bioPassword.value='';try{if(bioEnabled)await store.disableBiometric(password);else await store.enableBiometric(password);bioEnabled=await store.hasBiometric();bioDraw();bioStatus.textContent=bioEnabled?'Biometrika aktivována.':'Biometrika deaktivována.'}catch(e){bioStatus.textContent='Operace selhala: '+e.message}finally{bioButton.disabled=false}};
+
  lockSelect.onchange=async()=>{const previous=lockMinutes;lockMinutes=Number(lockSelect.value);db.lockMinutes=lockMinutes;try{await state.write('rf1',db)}catch(e){lockMinutes=previous;db.lockMinutes=previous;lockSelect.value=String(previous);alert('Nastavení se nepodařilo uložit.')}};
 
  const lock=async()=>{
