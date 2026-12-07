@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "esbuild ../cloudflare-worker.js --bundle --format=esm --platform=browser --target=es2022 --outfile=dist/worker.js"
+    "build": "esbuild ../cloudflare-worker.js --bundle --format=esm --platform=browser --target=es2022 --outfile=dist/worker.js && esbuild webauthn-check.mjs --bundle --format=esm --platform=browser --target=es2022 --outfile=dist/webauthn-check.mjs && node --check dist/webauthn-check.mjs"
   },
   "dependencies": {
     "@simplewebauthn/server": "13.2.2"
