@@ -11,13 +11,13 @@ async function openVault(page){
  await expect(page.getByRole('button',{name:'Otisk prstu',exact:true})).toBeVisible();
 }
 
-function testPdf(){
- const stream='BT /F1 14 Tf 50 760 Td (LIDL) Tj 0 -19 Td (CELKEM 89.90) Tj ET';
+function testPdf(lines=['LIDL','CELKEM 89.90']){
+ const stream='BT /F1 14 Tf 50 760 Td '+lines.map(text=>'('+text+') Tj').join(' 0 -19 Td ')+' ET';
  const objects=[
   '<< /Type /Catalog /Pages 2 0 R >>',
   '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
   '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
-  '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
   '<< /Length '+stream.length+' >>\nstream\n'+stream+'\nendstream',
  ];
  let pdf='%PDF-1.4\n';
@@ -30,6 +30,18 @@ function testPdf(){
  pdf+='xref\n0 6\n0000000000 65535 f \n'+offsets.join('')+
   'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n'+start+'\n%%EOF\n';
  return pdf;
+}
+
+async function sharePdf(page,pdf,name){
+ await page.evaluate(({pdf,name})=>{
+  const form=document.createElement('form');
+  form.method='POST';form.enctype='multipart/form-data';form.action='./share-receipt';
+  const input=document.createElement('input');
+  input.type='file';input.name='receipt';
+  const selection=new DataTransfer();
+  selection.items.add(new File([pdf],name,{type:'application/pdf'}));input.files=selection.files;
+  form.append(input);document.body.append(form);form.submit();
+ },{pdf,name});
 }
 
 test('migrates a legacy expense and reopens encrypted records offline',async({page,context})=>{
@@ -74,17 +86,10 @@ test('accepts a shared PDF offline and opens it after unlock',async({page,contex
  await openVault(page);
  await expect.poll(()=>page.evaluate(()=>!!navigator.serviceWorker.controller)).toBe(true);
  await context.setOffline(true);
- await page.evaluate(pdf=>{
-  const form=document.createElement('form');
-  form.method='POST';form.enctype='multipart/form-data';form.action='./share-receipt';
-  const input=document.createElement('input');
-  input.type='file';input.name='receipt';
-  const selection=new DataTransfer();
-  selection.items.add(new File([pdf],'lidl.pdf',{type:'application/pdf'}));input.files=selection.files;
-  form.append(input);document.body.append(form);form.submit();
- },testPdf());
+ await sharePdf(page,testPdf(),'lidl.pdf');
  await expect(page.getByRole('button',{name:'Odemknout',exact:true})).toBeVisible();
  await openVault(page);
+ await page.getByRole('button',{name:'Účtenka',exact:true}).click();
  await expect(page.getByText('Zkontroluj údaje a položky.')).toBeVisible();
  expect(await page.evaluate(()=>location.hash)).toBe('');
  expect(await page.evaluate(async ()=>(await (await caches.open('rf-receipt-inbox-v1')).keys()).length)).toBe(0);
@@ -197,4 +202,30 @@ test('offers fingerprint first and keeps password available',async({page})=>{
  await expect(page.getByLabel('Heslo trezoru',{exact:true})).toBeVisible();
  await fingerprint.click();
  await expect(page.getByRole('button',{name:'Otisk prstu',exact:true})).toBeVisible();
+});
+
+test('routes a shared Raiffeisenbank PDF into the verified bank import',async({page})=>{
+ await page.goto('/');
+ await openVault(page);
+ await expect.poll(()=>page.evaluate(()=>!!navigator.serviceWorker.controller)).toBe(true);
+ const pdf=testPdf(['Raiffeisenbank','01.12.2026 Platba kartou -89.90 CZK',
+  '1234567890 LIDL',String.raw`V\375daje celkem: 89.90`]);
+ await sharePdf(page,pdf,'vypis-rb.pdf');
+ await expect(page.getByRole('button',{name:'Odemknout',exact:true})).toBeVisible();
+ await openVault(page);
+ await page.getByRole('button',{name:'Bankovní výpis',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'PDF Raiffeisenbank / George'})).toBeVisible();
+ await page.locator('#pdfPerson').selectOption('Společné');
+ await page.locator('#pdfAccount').fill('RB – test');
+ // Isolate live household history while exercising the actual PDF parser and preview.
+ await page.evaluate(()=>{
+  window.rfImportSeen=async()=>{};
+  window.rfLoadRules=async()=>{};
+ });
+ page.on('dialog',dialog=>dialog.dismiss());
+ await page.getByRole('button',{name:'Načíst sdílený výpis'}).click();
+ await expect(page.getByRole('heading',{name:'Kontrola importu'})).toBeVisible();
+ await expect(page.getByText('Nové transakce: 1')).toBeVisible();
+ await expect(page.getByRole('button',{name:'Načíst sdílený výpis'})).toBeHidden();
+ await expect(page.getByRole('heading',{name:'Účtenky',exact:true})).toBeHidden();
 });
