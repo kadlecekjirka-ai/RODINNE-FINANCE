@@ -1,0 +1,33 @@
+{
+  "name": "rodinne-finance-api",
+  "main": "./dist/worker.js",
+  "compatibility_date": "2026-12-04",
+  "workers_dev": true,
+  "preview_urls": false,
+  "keep_vars": true,
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "rodinne-finance",
+      "database_id": "b33e3cbe-8f9f-4829-82a4-ab1a08eff337"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "RECEIPTS",
+      "bucket_name": "rodinne-financerodinne-finance-uctenky-uctenky",
+      "jurisdiction": "eu"
+    }
+  ],
+  "observability": {
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1,
+      "invocation_logs": true,
+      "persist": true
+    },
+    "traces": {
+      "enabled": false
+    }
+  }
+}
