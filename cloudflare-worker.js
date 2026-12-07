@@ -1,3 +1,4 @@
+import {generateRegistrationOptions,verifyRegistrationResponse} from './api-build/node_modules/@simplewebauthn/server/esm/index.js';
 const enc=new TextEncoder();
 const hex=b=>Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,'0')).join('');
 const random=()=>hex(crypto.getRandomValues(new Uint8Array(32)));
@@ -69,6 +70,36 @@ const hash=await digest(env.AUTH_SECRET+token);
 const u=await db.prepare('SELECT u.id,u.email,u.name,m.role,m.household_id FROM sessions s JOIN users u ON u.id=s.user_id JOIN members m ON m.user_id=u.id WHERE s.token_hash=? AND s.expires_at>? AND u.active=1').bind(hash,Date.now()).first();
 if(!u)return out({error:'Unauthorized'},401);
 if(path==='/me'&&req.method==='GET')return out(u);
+if(path==='/passkeys/register/options'&&req.method==='POST'){
+const raw=await req.text();if(raw.length>2048)return out({error:'Too large'},413);
+const b=JSON.parse(raw);if(typeof b.password!=='string'||b.password.length>256)return out({error:'Invalid request'},400);
+const now=Date.now(),key=await digest('passkey-register:'+u.id);
+const attempt=await db.prepare("INSERT INTO auth_attempts(identifier,attempts,window_start,blocked_until) VALUES(?,1,?,0) ON CONFLICT(identifier) DO UPDATE SET attempts=CASE WHEN window_start<? THEN 1 ELSE attempts+1 END,window_start=CASE WHEN window_start<? THEN excluded.window_start ELSE window_start END RETURNING attempts").bind(key,now,now-900000,now-900000).first();
+if(attempt.attempts>5)return out({error:'Try later'},429);
+const account=await db.prepare('SELECT password_hash,password_salt FROM users WHERE id=?').bind(u.id).first();
+if(!account||!equal(await password(b.password,account.password_salt),account.password_hash))return out({error:'Invalid credentials'},401);
+const rows=(await db.prepare('SELECT credential_id FROM passkeys WHERE user_id=?').bind(u.id).all()).results;
+if(rows.length>=10)return out({error:'Key limit'},409);
+const options=await generateRegistrationOptions({rpName:'Rodinné finance',rpID:new URL(origin).hostname,userName:u.email,userID:enc.encode(u.id),attestationType:'none',excludeCredentials:rows.map(r=>({id:r.credential_id})),authenticatorSelection:{residentKey:'required',userVerification:'required'}});
+const id=crypto.randomUUID();
+await db.batch([db.prepare('DELETE FROM passkey_challenges WHERE expires_at<=? OR (user_id=? AND purpose=? AND session_hash=?)').bind(now,u.id,'registration',hash),db.prepare('INSERT INTO passkey_challenges(id,challenge,purpose,user_id,session_hash,expires_at) VALUES(?,?,?,?,?,?)').bind(id,options.challenge,'registration',u.id,hash,now+300000)]);
+return out({id,options});
+}
+if(path==='/passkeys/register/verify'&&req.method==='POST'){
+const raw=await req.text();if(raw.length>65536)return out({error:'Too large'},413);
+const b=JSON.parse(raw);if(typeof b.id!=='string'||!b.response)return out({error:'Invalid request'},400);
+const ch=await db.prepare("DELETE FROM passkey_challenges WHERE id=? AND user_id=? AND session_hash=? AND purpose='registration' AND expires_at>? RETURNING challenge").bind(b.id,u.id,hash,Date.now()).first();
+if(!ch)return out({error:'Expired challenge'},400);
+const result=await verifyRegistrationResponse({response:b.response,expectedChallenge:ch.challenge,expectedOrigin:origin,expectedRPID:new URL(origin).hostname,requireUserVerification:true});
+if(!result.verified||!result.registrationInfo)return out({error:'Verification failed'},401);
+const c=result.registrationInfo.credential;
+const pub=btoa(String.fromCharCode(...c.publicKey));
+const label=typeof b.label==='string'?b.label.trim().slice(0,80):'';
+const insert=await db.prepare("INSERT INTO passkeys(credential_id,user_id,public_key,counter,transports,label,created_at) SELECT ?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM passkeys WHERE user_id=?)<10").bind(c.id,u.id,pub,c.counter,JSON.stringify(c.transports||[]),label,Date.now(),u.id).run();
+if(!insert.meta.changes)return out({error:'Key limit'},409);
+return out({registered:true});
+}
+
 if(path==='/recovery/generate'&&req.method==='POST'){
 if(u.role!=='admin')return out({error:'Forbidden'},403);
 const raw=await req.text();if(raw.length>2048)return out({error:'Too large'},413);
