@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+const source=await readFile(new URL('../local-vault.js',import.meta.url),'utf8');
+const {vault}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
+const {key,config}=await vault.create('test-password-12345');
+const data={expenses:[{amount:123.45,note:'Potraviny'}]};
+const a=await vault.sealJSON(key,'rf1',data),b=await vault.sealJSON(key,'rf1',data);
+assert.notEqual(a.iv,b.iv);
+const unlocked=await vault.unlock('test-password-12345',config);
+assert.deepEqual(await vault.openJSON(unlocked,'rf1',a),data);
+await assert.rejects(vault.unlock('wrong-password-12345',config));
+await assert.rejects(vault.openJSON(key,'other-record',a));
+const tampered=Buffer.from(a.cipher,'base64');tampered[0]^=1;
+await assert.rejects(vault.openJSON(key,'rf1',{...a,cipher:tampered.toString('base64')}));
+const binary=crypto.getRandomValues(new Uint8Array(4096));
+assert.deepEqual(await vault.open(key,'receipt',await vault.seal(key,'receipt',binary)),binary);
+console.log('Vault tests passed');
