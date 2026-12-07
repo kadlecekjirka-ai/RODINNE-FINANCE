@@ -100,6 +100,22 @@ const hash=await digest(env.AUTH_SECRET+token);
 const u=await db.prepare('SELECT u.id,u.email,u.name,m.role,m.household_id FROM sessions s JOIN users u ON u.id=s.user_id JOIN members m ON m.user_id=u.id WHERE s.token_hash=? AND s.expires_at>? AND u.active=1').bind(hash,Date.now()).first();
 if(!u)return out({error:'Unauthorized'},401);
 if(path==='/me'&&req.method==='GET')return out(u);
+if(path==='/passkeys'&&req.method==='GET'){
+return out((await db.prepare('SELECT credential_id,label,created_at,last_used_at FROM passkeys WHERE user_id=? ORDER BY created_at DESC').bind(u.id).all()).results);
+}
+if(path==='/passkeys/remove'&&req.method==='POST'){
+const raw=await req.text();if(raw.length>8192)return out({error:'Too large'},413);
+const b=JSON.parse(raw);if(typeof b.password!=='string'||b.password.length>256||typeof b.id!=='string'||b.id.length>2048)return out({error:'Invalid request'},400);
+const now=Date.now(),key=await digest('passkey-remove:'+u.id);
+const attempt=await db.prepare("INSERT INTO auth_attempts(identifier,attempts,window_start,blocked_until) VALUES(?,1,?,0) ON CONFLICT(identifier) DO UPDATE SET attempts=CASE WHEN window_start<? THEN 1 ELSE attempts+1 END,window_start=CASE WHEN window_start<? THEN excluded.window_start ELSE window_start END RETURNING attempts").bind(key,now,now-900000,now-900000).first();
+if(attempt.attempts>5)return out({error:'Try later'},429);
+const account=await db.prepare('SELECT password_hash,password_salt FROM users WHERE id=?').bind(u.id).first();
+if(!account||!equal(await password(b.password,account.password_salt),account.password_hash))return out({error:'Invalid credentials'},401);
+const result=await db.batch([db.prepare('DELETE FROM passkeys WHERE credential_id=? AND user_id=?').bind(b.id,u.id),db.prepare('DELETE FROM passkey_challenges WHERE user_id=?').bind(u.id),db.prepare('DELETE FROM sessions WHERE user_id=? AND token_hash<>?').bind(u.id,hash)]);
+await db.prepare('DELETE FROM auth_attempts WHERE identifier=?').bind(key).run();
+return out({removed:!!result[0].meta.changes});
+}
+
 if(path==='/passkeys/register/options'&&req.method==='POST'){
 const raw=await req.text();if(raw.length>2048)return out({error:'Too large'},413);
 const b=JSON.parse(raw);if(typeof b.password!=='string'||b.password.length>256)return out({error:'Invalid request'},400);
