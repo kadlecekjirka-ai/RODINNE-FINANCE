@@ -41,6 +41,13 @@ await bootstrapVault(async ({state,store,initial})=>{
  lockButton.type='button';
  document.getElementById('rfAccount').after(lockButton);
  let lastActivity=Date.now(),locking=false;
+ const lockSelect=document.createElement('select');
+ lockSelect.setAttribute('aria-label','Automatické zamykání');
+ let lockMinutes=[1,5,15,30].includes(db.lockMinutes)?db.lockMinutes:5;
+ for(const n of [1,5,15,30]){const o=document.createElement('option');o.value=n;o.textContent='Zamknout po '+n+' min';lockSelect.append(o)}
+ lockSelect.value=String(lockMinutes);lockButton.after(lockSelect);
+ lockSelect.onchange=async()=>{const previous=lockMinutes;lockMinutes=Number(lockSelect.value);db.lockMinutes=lockMinutes;try{await state.write('rf1',db)}catch(e){lockMinutes=previous;db.lockMinutes=previous;lockSelect.value=String(previous);alert('Nastavení se nepodařilo uložit.')}};
+
  const lock=async()=>{
   if(locking)return;
   locking=true;
@@ -51,9 +58,9 @@ await bootstrapVault(async ({state,store,initial})=>{
   document.body.inert=true;
   try{await state.lock();}finally{store.close();location.reload();}
  };
- lockButton.onclick=lock;
+ lockButton.onclick=lock;window.rfLock=lock;
  for(const event of ['pointerdown','keydown','touchstart','input'])document.addEventListener(event,e=>{if(e.isTrusted&&!locking)lastActivity=Date.now()},{capture:true,passive:true});
- const check=()=>{if(Date.now()-lastActivity>=300000)void lock()};
+ const check=()=>{if(Date.now()-lastActivity>=lockMinutes*60000)void lock()};
  setInterval(check,1000);
  document.addEventListener('visibilitychange',check);
  window.addEventListener('pageshow',check);
