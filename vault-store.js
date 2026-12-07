@@ -43,5 +43,27 @@ export async function openVaultStore(){
   if(start!==epoch||!key)throw Error('Trezor byl zamčen.');
   return value;
  }
- return {exists:async()=>!!await get('config'),setup,unlock,lock,write,read,isUnlocked:()=>!!key,close(){lock();db.close()}};
+ async function writeFile(id,file){
+  if(!key||!(file instanceof Blob)||!id)throw Error('Trezor je zamčen nebo soubor není platný.');
+  const start=epoch,k=key,recordId='file:'+id;
+  const data=await file.arrayBuffer();
+  const content=await vault.seal(k,recordId+':content',data);
+  const meta=await vault.sealJSON(k,recordId+':meta',{name:file.name||'uctenka',type:file.type,lastModified:file.lastModified||0});
+  if(start!==epoch||!key)throw Error('Trezor byl zamčen.');
+  await transaction('readwrite',s=>s.put({content,meta},recordId));
+ }
+ async function readFile(id){
+  if(!key)throw Error('Trezor je zamčen.');
+  const start=epoch,k=key,recordId='file:'+id,record=await get(recordId);
+  if(!record)return null;
+  const meta=await vault.openJSON(k,recordId+':meta',record.meta);
+  const content=await vault.open(k,recordId+':content',record.content);
+  if(start!==epoch||!key)throw Error('Trezor byl zamčen.');
+  return new File([content],meta.name,{type:meta.type,lastModified:meta.lastModified});
+ }
+ async function removeFile(id){
+  if(!key)throw Error('Trezor je zamčen.');
+  await transaction('readwrite',s=>s.delete('file:'+id));
+ }
+ return {writeFile,readFile,removeFile,exists:async()=>!!await get('config'),setup,unlock,lock,write,read,isUnlocked:()=>!!key,close(){lock();db.close()}};
 }
