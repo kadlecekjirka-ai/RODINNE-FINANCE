@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+const source=await readFile(new URL('../vault-state.js',import.meta.url),'utf8');
+const {createVaultState}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
+let unlocked=true,fail=true;
+const values=new Map();
+const state=createVaultState({isUnlocked:()=>unlocked,write:async(id,v)=>{if(fail)throw Error('disk');values.set(id,v)},read:async id=>values.get(id),lock:()=>{unlocked=false}});
+await assert.rejects(state.write('rf1',{a:1}));
+await assert.rejects(state.lock());
+assert.equal(unlocked,true);
+fail=false;
+const value={a:2};const pending=state.write('rf1',value);value.a=3;
+await pending;
+assert.deepEqual(await state.read('rf1'),{a:2});
+await state.lock();
+assert.equal(unlocked,false);
+assert.throws(()=>state.write('rf1',{}));
+console.log('Vault state regression tests passed');
