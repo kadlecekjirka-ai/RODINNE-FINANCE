@@ -7,7 +7,7 @@ export async function requestVaultUnlock(store){
   const form=document.createElement('form');
   form.style.cssText='width:100%;max-width:380px;display:grid;gap:14px;padding:24px;background:white;border-radius:16px;box-sizing:border-box';
   const title=document.createElement('h1');title.textContent='Rodinné finance';
-  const info=document.createElement('p');info.textContent=exists?'Odemkněte místní šifrované úložiště.':'Vytvořte heslo místního trezoru. Bez něj nelze místní data obnovit.';
+  const info=document.createElement('p');info.textContent=exists?'Odemkněte aplikaci.':'Vytvořte heslo pro tento telefon. Budete ho potřebovat také k obnově místní zálohy.';
   const label=document.createElement('label');label.textContent='Heslo trezoru';
   const password=document.createElement('input');password.type='password';password.required=true;password.minLength=12;password.autocomplete=exists?'current-password':'new-password';label.append(password);
   const confirmLabel=document.createElement('label');confirmLabel.textContent='Zopakujte heslo';
@@ -21,9 +21,24 @@ export async function requestVaultUnlock(store){
   backupLabel.append(backup);
   if(!exists)form.insertBefore(backupLabel,confirmLabel);
   backup.onchange=()=>{repeat.required=!backup.files.length;confirmLabel.hidden=!!backup.files.length;};
-  const bio=document.createElement('button');bio.type='button';bio.textContent='Odemknout biometrikou';
-  if(biometric)form.insertBefore(bio,status);
-  bio.onclick=async()=>{if(button.disabled)return;button.disabled=bio.disabled=true;try{await store.unlockBiometric();password.value='';repeat.value='';screen.remove();resolve()}catch{status.textContent='Biometrické odemknutí selhalo. Použijte heslo.';button.disabled=bio.disabled=false}};
+  const bio=document.createElement('button');bio.type='button';bio.textContent='Odemknout otiskem';
+  const fallback=document.createElement('button');fallback.type='button';fallback.textContent='Použít heslo';
+  const showPassword=()=>{label.hidden=false;button.hidden=false;fallback.hidden=true;password.focus();};
+  if(biometric){
+   label.hidden=button.hidden=true;
+   form.insertBefore(bio,label);form.insertBefore(fallback,label);
+   fallback.onclick=showPassword;
+  }
+  bio.onclick=async()=>{
+   if(button.disabled)return;
+   button.disabled=bio.disabled=fallback.disabled=true;
+   status.textContent='';
+   try{await store.unlockBiometric();password.value='';repeat.value='';screen.remove();resolve();}
+   catch{
+    status.textContent='Otisk se nepodařilo ověřit. Zkuste to znovu nebo použijte heslo.';
+    button.disabled=bio.disabled=fallback.disabled=false;
+   }
+  };
   form.onsubmit=async e=>{
    e.preventDefault();if(button.disabled)return;
    if(!exists&&!backup.files.length&&password.value!==repeat.value){status.textContent='Hesla se neshodují.';return}
@@ -31,6 +46,6 @@ export async function requestVaultUnlock(store){
    try{if(exists)await store.unlock(password.value);else if(backup.files.length)await store.restoreBackup(backup.files[0],password.value);else await store.setup(password.value);password.value='';repeat.value='';screen.remove();resolve();}
    catch{status.textContent='Trezor nelze otevřít. Zkontrolujte heslo, soubor zálohy a dostupné místo.';password.value='';repeat.value='';button.disabled=bio.disabled=false;password.focus();}
   };
-  password.focus();
+  if(biometric)bio.focus();else password.focus();
  });
 }

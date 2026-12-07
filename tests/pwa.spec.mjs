@@ -160,3 +160,41 @@ test('shows only sign-in and fingerprint in the header',async({page})=>{
  await page.getByRole('button',{name:'Přehled',exact:true}).click();
  await expect(page.getByRole('button',{name:'Stáhnout šifrovanou zálohu'})).toBeHidden();
 });
+
+test('reopens the remembered household without a second sign-in',async({page,context})=>{
+ await page.goto('/');
+ await openVault(page);
+ await page.evaluate(()=>window.rfVaultState.write('rf-auth-v1','offline-test-session'));
+ await expect.poll(()=>page.evaluate(()=>!!navigator.serviceWorker.controller)).toBe(true);
+ await context.setOffline(true);
+ await page.reload();
+ await openVault(page);
+ expect(await page.evaluate(()=>window.rfAuthToken())).toBe('offline-test-session');
+ await expect(page.getByRole('button',{name:'Přihlášení',exact:true})).toBeHidden();
+ await page.getByRole('button',{name:'Nastavení',exact:true}).click();
+ await expect(page.getByRole('button',{name:'Účet',exact:true})).toBeVisible();
+});
+
+test('offers fingerprint first and keeps password available',async({page})=>{
+ await page.addInitScript(()=>{
+  Object.defineProperty(navigator,'credentials',{value:{
+   create:async()=>({rawId:new Uint8Array([185]).buffer}),
+   get:async()=>({rawId:new Uint8Array([185]).buffer,
+    getClientExtensionResults:()=>({prf:{results:{first:new Uint8Array(32).fill(185).buffer}}})}),
+  }});
+ });
+ await page.goto('/');
+ await openVault(page);
+ await page.getByRole('button',{name:'Otisk prstu',exact:true}).click();
+ await page.getByLabel('Heslo trezoru',{exact:true}).fill(password);
+ await page.getByRole('button',{name:'Zapnout otisk prstu'}).click();
+ await expect(page.getByText('Biometrika aktivována.')).toBeVisible();
+ await page.reload();
+ const fingerprint=page.getByRole('button',{name:'Odemknout otiskem'});
+ await expect(fingerprint).toBeVisible();
+ await expect(page.getByLabel('Heslo trezoru',{exact:true})).toBeHidden();
+ await page.getByRole('button',{name:'Použít heslo',exact:true}).click();
+ await expect(page.getByLabel('Heslo trezoru',{exact:true})).toBeVisible();
+ await fingerprint.click();
+ await expect(page.getByRole('button',{name:'Otisk prstu',exact:true})).toBeVisible();
+});
