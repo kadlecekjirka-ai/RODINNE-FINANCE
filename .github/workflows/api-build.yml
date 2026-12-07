@@ -3,6 +3,7 @@ on:
   push:
     paths:
       - 'cloudflare-worker.js'
+      - 'local-vault.js'
       - 'api-build/**'
       - '.github/workflows/api-build.yml'
   workflow_dispatch:
@@ -19,6 +20,8 @@ jobs:
       - name: Install build dependencies
         working-directory: api-build
         run: npm install --no-audit --no-fund
+      - name: Test local vault
+        run: node api-build/vault-test.mjs
       - name: Bundle API
         working-directory: api-build
         run: npm run build
