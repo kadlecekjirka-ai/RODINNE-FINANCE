@@ -1,4 +1,5 @@
 import {vault} from './local-vault.js';
+import {backupLimit, decodeBackup, encodeBackup, isBackupRecord} from './vault-backup.js';
 // Storage adapter. Callers must await writes before reporting success.
 export async function openVaultStore(){
  const db=await new Promise((resolve,reject)=>{
@@ -112,5 +113,40 @@ export async function openVaultStore(){
   if(!key)throw Error('Trezor je zamčen.');
   await transaction('readwrite',s=>s.delete('file:'+id));
  }
- return {fileUsage,enableBiometric,unlockBiometric,disableBiometric,hasBiometric:async()=>!!(await get('config'))?.biometric,writeFile,readFile,removeFile,exists:async()=>!!await get('config'),setup,unlock,lock,write,read,isUnlocked:()=>!!key,close(){lock();db.close()}};
+ async function exportBackup(){
+  if(!key)throw Error('Trezor je zamčen.');
+  const start=epoch,k=key;
+  const snapshot=await new Promise((resolve,reject)=>{
+   const tx=db.transaction('records','readonly'),req=tx.objectStore('records').openCursor();
+   const records=[];
+   let config,size=0,tooLarge=false;
+   req.onsuccess=()=>{
+    const cursor=req.result;
+    if(!cursor)return;
+    if(cursor.key==='config')config=cursor.value;
+    if(isBackupRecord(cursor.key)){
+     size+=JSON.stringify(cursor.value).length;
+     if(size>backupLimit){tooLarge=true;tx.abort();return;}
+     records.push([cursor.key,cursor.value]);
+    }
+    cursor.continue();
+   };
+   tx.oncomplete=()=>resolve({config,records});
+   tx.onabort=()=>reject(tooLarge?Error('Záloha přesahuje 128 MiB.'):tx.error||Error('Čtení zálohy bylo přerušeno.'));
+  });
+  const result=await encodeBackup(k,snapshot.config,snapshot.records);
+  if(start!==epoch||!key)throw Error('Trezor byl zamčen.');
+  return result;
+ }
+ async function restoreBackup(file,password){
+  if(await get('config'))throw Error('Obnovu lze provést pouze do prázdného trezoru.');
+  const restored=await decodeBackup(file,password);
+  await transaction('readwrite',s=>{
+   const request=s.add(restored.config,'config');
+   for(const [id,value] of restored.records)s.add(value,id);
+   return request;
+  });
+  key=restored.key;epoch++;
+ }
+ return {exportBackup,restoreBackup,fileUsage,enableBiometric,unlockBiometric,disableBiometric,hasBiometric:async()=>!!(await get('config'))?.biometric,writeFile,readFile,removeFile,exists:async()=>!!await get('config'),setup,unlock,lock,write,read,isUnlocked:()=>!!key,close(){lock();db.close()}};
 }

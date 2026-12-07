@@ -5,19 +5,43 @@ const random=()=>hex(crypto.getRandomValues(new Uint8Array(32)));
 async function digest(s){return hex(await crypto.subtle.digest('SHA-256',enc.encode(s)))}
 async function password(p,s){const k=await crypto.subtle.importKey('raw',enc.encode(p),'PBKDF2',false,['deriveBits']);return hex(await crypto.subtle.deriveBits({name:'PBKDF2',salt:enc.encode(s),iterations:100000,hash:'SHA-256'},k,256))}
 function equal(a,b){if(typeof a!=='string'||typeof b!=='string'||a.length!==b.length)return false;let d=0;for(let i=0;i<a.length;i++)d|=a.charCodeAt(i)^b.charCodeAt(i);return d===0}
+class BodyTooLarge extends Error {}
+async function readBody(req,limit){
+ if(Number(req.headers.get('Content-Length'))>limit)throw new BodyTooLarge();
+ if(!req.body)return new Uint8Array();
+ const reader=req.body.getReader(), chunks=[];
+ let size=0;
+ try{
+  for(;;){
+   const {done,value}=await reader.read();
+   if(done)break;
+   size+=value.byteLength;
+   if(size>limit){await reader.cancel();throw new BodyTooLarge();}
+   chunks.push(value);
+  }
+ }finally{reader.releaseLock();}
+ const bytes=new Uint8Array(size);
+ let offset=0;
+ for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
+ return bytes;
+}
+const decoder=new TextDecoder('utf-8',{fatal:true});
+const readText=async(req,limit)=>decoder.decode(await readBody(req,limit));
 export default {async fetch(req,env){
-const origin='https://rodinne-finance.kadlecekjirka.workers.dev';
+const origin=env.APP_ORIGIN || 'https://rodinne-finance.kadlecekjirka.workers.dev';
 const headers={'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Headers':'Content-Type, Authorization','Access-Control-Allow-Methods':'GET, POST, OPTIONS','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
 const out=(v,status=200)=>Response.json(v,{status,headers});
 const path=new URL(req.url).pathname;
+const caller=req.headers.get('Origin');
+if(caller&&caller!==origin)return out({error:'Origin not allowed'},403);
 if(req.method==='OPTIONS')return new Response(null,{status:204,headers});
 if(!env.AUTH_SECRET||env.AUTH_SECRET.length<32)return out({error:'Configuration'},503);
-if(path==='/'&&req.method==='GET')return out({version:'1.8.5-recovery'});
+if(path==='/'&&req.method==='GET')return out({version:'1.8.5'});
 const db=env.DB;
 try{
 if(path==='/admin-recovery'&&req.method==='POST'){
 if(!env.RECOVERY_SECRET||env.RECOVERY_SECRET.length<32)return out({error:'Recovery disabled'},403);
-const raw=await req.text();if(raw.length>8192)return out({error:'Too large'},413);
+const raw=await readText(req,8192);
 const b=JSON.parse(raw);
 if(!equal(await digest(String(b.secret||'')),await digest(env.RECOVERY_SECRET)))return out({error:'Unauthorized'},401);
 const email=String(b.email||'').trim().toLowerCase(),p=String(b.password||'');
@@ -30,7 +54,7 @@ return out({reset:true});
 }
 
 if(req.method==='POST'&&['/setup','/login'].includes(path)){
-const raw=await req.text();if(raw.length>8192)return out({error:'Request too large'},413);
+const raw=await readText(req,8192);
 const b=JSON.parse(raw);const email=String(b.email||'').trim().toLowerCase(),p=String(b.password||'');
 if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.length>254||p.length<12||p.length>256)return out({error:'Invalid credentials'},400);
 if(path==='/setup'){
@@ -50,7 +74,7 @@ const token=random();await db.prepare('INSERT INTO sessions(id,user_id,token_has
 return out({token});
 }
 if(path==='/recovery/use'&&req.method==='POST'){
-const raw=await req.text();if(raw.length>8192)return out({error:'Too large'},413);
+const raw=await readText(req,8192);
 const b=JSON.parse(raw),email=String(b.email||'').trim().toLowerCase(),code=String(b.code||'').trim().toLowerCase(),p=b.newPassword;
 if(email.length>254||!/^[a-f0-9]{64}$/.test(code)||typeof p!=='string'||p.length<12||p.length>256)return out({error:'Invalid request'},400);
 const now=Date.now(),key=await digest('recovery:'+email);
@@ -65,7 +89,7 @@ if(!result[0].meta.changes)return out({error:'Invalid credentials'},401);
 await db.prepare('DELETE FROM auth_attempts WHERE identifier=?').bind(key).run();return out({reset:true});
 }
 if(path==='/passkeys/login/options'&&req.method==='POST'){
-const raw=await req.text();if(raw.length>2048)return out({error:'Too large'},413);
+const raw=await readText(req,2048);
 const b=JSON.parse(raw),email=String(b.email||'').trim().toLowerCase();
 if(email.length>254||!email.includes('@'))return out({error:'Invalid request'},400);
 const now=Date.now(),key=await digest('passkey-login:'+email);
@@ -81,7 +105,7 @@ await db.batch([db.prepare('DELETE FROM passkey_challenges WHERE expires_at<=?')
 return out({id,options});
 }
 if(path==='/passkeys/login/verify'&&req.method==='POST'){
-const raw=await req.text();if(raw.length>65536)return out({error:'Too large'},413);
+const raw=await readText(req,65536);
 const b=JSON.parse(raw);if(typeof b.id!=='string'||typeof b.response?.id!=='string')return out({error:'Invalid request'},400);
 const ch=await db.prepare("DELETE FROM passkey_challenges WHERE id=? AND purpose='authentication' AND expires_at>? RETURNING challenge,user_id").bind(b.id,Date.now()).first();
 if(!ch)return out({error:'Expired challenge'},401);
@@ -104,7 +128,7 @@ if(path==='/passkeys'&&req.method==='GET'){
 return out((await db.prepare('SELECT credential_id,label,created_at,last_used_at FROM passkeys WHERE user_id=? ORDER BY created_at DESC').bind(u.id).all()).results);
 }
 if(path==='/passkeys/remove'&&req.method==='POST'){
-const raw=await req.text();if(raw.length>8192)return out({error:'Too large'},413);
+const raw=await readText(req,8192);
 const b=JSON.parse(raw);if(typeof b.password!=='string'||b.password.length>256||typeof b.id!=='string'||b.id.length>2048)return out({error:'Invalid request'},400);
 const now=Date.now(),key=await digest('passkey-remove:'+u.id);
 const attempt=await db.prepare("INSERT INTO auth_attempts(identifier,attempts,window_start,blocked_until) VALUES(?,1,?,0) ON CONFLICT(identifier) DO UPDATE SET attempts=CASE WHEN window_start<? THEN 1 ELSE attempts+1 END,window_start=CASE WHEN window_start<? THEN excluded.window_start ELSE window_start END RETURNING attempts").bind(key,now,now-900000,now-900000).first();
@@ -117,7 +141,7 @@ return out({removed:!!result[0].meta.changes});
 }
 
 if(path==='/passkeys/register/options'&&req.method==='POST'){
-const raw=await req.text();if(raw.length>2048)return out({error:'Too large'},413);
+const raw=await readText(req,2048);
 const b=JSON.parse(raw);if(typeof b.password!=='string'||b.password.length>256)return out({error:'Invalid request'},400);
 const now=Date.now(),key=await digest('passkey-register:'+u.id);
 const attempt=await db.prepare("INSERT INTO auth_attempts(identifier,attempts,window_start,blocked_until) VALUES(?,1,?,0) ON CONFLICT(identifier) DO UPDATE SET attempts=CASE WHEN window_start<? THEN 1 ELSE attempts+1 END,window_start=CASE WHEN window_start<? THEN excluded.window_start ELSE window_start END RETURNING attempts").bind(key,now,now-900000,now-900000).first();
@@ -132,7 +156,7 @@ await db.batch([db.prepare('DELETE FROM passkey_challenges WHERE expires_at<=? O
 return out({id,options});
 }
 if(path==='/passkeys/register/verify'&&req.method==='POST'){
-const raw=await req.text();if(raw.length>65536)return out({error:'Too large'},413);
+const raw=await readText(req,65536);
 const b=JSON.parse(raw);if(typeof b.id!=='string'||!b.response)return out({error:'Invalid request'},400);
 const ch=await db.prepare("DELETE FROM passkey_challenges WHERE id=? AND user_id=? AND session_hash=? AND purpose='registration' AND expires_at>? RETURNING challenge").bind(b.id,u.id,hash,Date.now()).first();
 if(!ch)return out({error:'Expired challenge'},400);
@@ -148,7 +172,7 @@ return out({registered:true});
 
 if(path==='/recovery/generate'&&req.method==='POST'){
 if(u.role!=='admin')return out({error:'Forbidden'},403);
-const raw=await req.text();if(raw.length>2048)return out({error:'Too large'},413);
+const raw=await readText(req,2048);
 const b=JSON.parse(raw);if(typeof b.password!=='string'||b.password.length>256)return out({error:'Invalid request'},400);
 const now=Date.now(),key=await digest('recovery-generate:'+u.id);
 const attempt=await db.prepare("INSERT INTO auth_attempts(identifier,attempts,window_start,blocked_until) VALUES(?,1,?,0) ON CONFLICT(identifier) DO UPDATE SET attempts=CASE WHEN window_start<? THEN 1 ELSE attempts+1 END,window_start=CASE WHEN window_start<? THEN excluded.window_start ELSE window_start END RETURNING attempts").bind(key,now,now-900000,now-900000).first();
@@ -165,14 +189,14 @@ if(path==='/sessions'&&req.method==='GET'){
 const rows=await db.prepare("SELECT id,device_name,created_at,expires_at,CASE WHEN token_hash=? THEN 1 ELSE 0 END AS current FROM sessions WHERE user_id=? AND expires_at>? ORDER BY created_at DESC").bind(hash,u.id,Date.now()).all();return out(rows.results);
 }
 if(path==='/sessions/revoke'&&req.method==='POST'){
-const raw=await req.text();if(raw.length>1024)return out({error:'Too large'},413);
+const raw=await readText(req,1024);
 const b=JSON.parse(raw);if(typeof b.id!=='string'||!/^[a-f0-9-]{36}$/i.test(b.id))return out({error:'Invalid session'},400);
 const result=await db.prepare("DELETE FROM sessions WHERE id=? AND user_id=?").bind(b.id,u.id).run();return out({revoked:!!result.meta.changes});
 }
 
 if(path==='/password/reset-member'&&req.method==='POST'){
 if(u.role!=='admin')return out({error:'Forbidden'},403);
-const raw=await req.text();if(raw.length>8192)return out({error:'Too large'},413);
+const raw=await readText(req,8192);
 const b=JSON.parse(raw),p=b.newPassword;
 if(typeof b.adminPassword!=='string'||b.adminPassword.length>256||typeof p!=='string'||p.length<12||p.length>256||typeof b.id!=='string'||b.id===u.id)return out({error:'Invalid request'},400);
 const now=Date.now(),key=await digest('reset-member:'+u.id);
@@ -188,7 +212,7 @@ await db.prepare('DELETE FROM auth_attempts WHERE identifier=?').bind(key).run()
 return out({reset:true});
 }
 if(path==='/password/change'&&req.method==='POST'){
-const raw=await req.text();if(raw.length>8192)return out({error:'Too large'},413);
+const raw=await readText(req,8192);
 const b=JSON.parse(raw),old=b.oldPassword,p=b.newPassword;
 if(typeof old!=='string'||old.length>256||typeof p!=='string'||p.length<12||p.length>256)return out({error:'Invalid password'},400);
 const now=Date.now(),key=await digest('change:'+u.id);
@@ -207,7 +231,7 @@ if(path==='/sync/receipts'&&req.method==='GET'){
 const rows=await db.prepare("SELECT id,data,version,deleted,file_hash,storage_key FROM receipts WHERE household_id=? AND id>? ORDER BY id LIMIT 100").bind(u.household_id,new URL(req.url).searchParams.get('after')||'').all();return out(rows.results.map(r=>({...r,data:JSON.parse(r.data)})));
 }
 if(path==='/sync/receipts'&&req.method==='POST'){
-const raw=await req.text();if(raw.length>150000)return out({error:'Too large'},413);
+const raw=await readText(req,150000);
 const b=JSON.parse(raw),id=b.id,v=b.version,d=b.data;
 if(!/^[a-f0-9-]{36}$/i.test(id)||!Number.isSafeInteger(v)||v<0||typeof b.deleted!=='boolean'||!d||d.id!==id)return out({error:'Invalid receipt'},400);
 if(!b.deleted&&(!Array.isArray(d.items)||d.items.length>1000||typeof d.shop!=='string'||typeof d.date!=='string'||!Number.isFinite(d.total)||d.total<=0||!/^([a-f0-9]{64})?$/.test(d.hash||'')))return out({error:'Invalid receipt data'},400);
@@ -224,11 +248,9 @@ if(path.startsWith('/receipt-file/')&&['GET','POST'].includes(req.method)){
 const id=path.slice(14);if(!/^[a-f0-9-]{36}$/i.test(id))return out({error:'Invalid id'},400);
 const row=await db.prepare("SELECT file_hash,storage_key FROM receipts WHERE household_id=? AND id=? AND deleted=0").bind(u.household_id,id).first();if(!row)return out({error:'Not found'},404);
 const key=u.household_id+'/'+id;
-if(req.method==='GET'){const obj=await env.RECEIPTS.get(key);if(!obj)return out({error:'Not found'},404);return new Response(obj.body,{headers:{...headers,'Content-Type':'application/octet-stream','Content-Disposition':'attachment'}});}
+if(req.method==='GET'){if(row.storage_key!==key)return out({error:'Not found'},404);const obj=await env.RECEIPTS.get(key);if(!obj)return out({error:'Not found'},404);return new Response(obj.body,{headers:{...headers,'Content-Type':'application/octet-stream','Content-Disposition':'attachment'}});}
 const type=req.headers.get('Content-Type');if(!['image/jpeg','image/png','image/webp','application/pdf'].includes(type))return out({error:'Unsupported format'},415);
-if(Number(req.headers.get('Content-Length'))>10000000)return out({error:'Too large'},413);
-const reader=req.body.getReader(),chunks=[];let size=0;for(;;){const x=await reader.read();if(x.done)break;size+=x.value.length;if(size>10000000){await reader.cancel();return out({error:'Too large'},413)}chunks.push(x.value)}
-const bytes=new Uint8Array(size);let offset=0;for(const c of chunks){bytes.set(c,offset);offset+=c.length}
+const bytes=await readBody(req,10000000),size=bytes.byteLength;
 if(!row.file_hash||hex(await crypto.subtle.digest('SHA-256',bytes))!==row.file_hash)return out({error:'Hash mismatch'},400);
 const reservation=random();
 const acquired=await db.prepare("INSERT INTO receipt_upload_reservations(household_id,id,bytes,created_at) SELECT ?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM receipt_upload_reservations WHERE household_id=?) RETURNING id").bind(u.household_id,reservation,size,Date.now(),u.household_id).first();
@@ -241,7 +263,12 @@ const current=await db.prepare("SELECT file_hash FROM receipts WHERE household_i
 if(!current||current.file_hash!==row.file_hash)return out({error:'Receipt changed'},409);
 uncertain=true;
 await env.RECEIPTS.put(key,bytes,{httpMetadata:{contentType:type}});
-await db.prepare("UPDATE receipts SET storage_key=? WHERE household_id=? AND id=? AND deleted=0 AND file_hash=?").bind(key,u.household_id,id,row.file_hash).run();
+const stored=await db.prepare("UPDATE receipts SET storage_key=? WHERE household_id=? AND id=? AND deleted=0 AND file_hash=?").bind(key,u.household_id,id,row.file_hash).run();
+if(!stored.meta.changes){
+ await env.RECEIPTS.delete(key);
+ uncertain=false;
+ return out({error:'Receipt changed'},409);
+}
 uncertain=false;
 return out({stored:true});
 }finally{if(!uncertain)await db.prepare("DELETE FROM receipt_upload_reservations WHERE household_id=? AND id=?").bind(u.household_id,reservation).run();}
@@ -250,14 +277,14 @@ return out({stored:true});
 
 if(path==='/sync/import-seen'&&['GET','POST'].includes(req.method)){
 if(req.method==='GET'){const rows=await db.prepare("SELECT id FROM import_rules WHERE household_id=? AND id LIKE 'seen:%' AND id>? ORDER BY id LIMIT 1000").bind(u.household_id,new URL(req.url).searchParams.get('after')||'').all();return out(rows.results.map(r=>r.id));}
-const raw=await req.text();if(raw.length>80000)return out({error:'Too large'},413);
+const raw=await readText(req,80000);
 const hashes=JSON.parse(raw);if(!Array.isArray(hashes)||hashes.length>100||hashes.some(h=>typeof h!=='string'||!/^[a-f0-9]{64}$/.test(h)))return out({error:'Invalid fingerprints'},400);
 if(hashes.length)await db.batch([...new Set(hashes)].map(h=>db.prepare("INSERT INTO import_rules(household_id,id,data,version,deleted) VALUES(?,?,'{}',1,0) ON CONFLICT(household_id,id) DO NOTHING").bind(u.household_id,'seen:'+h)));
 return out({stored:true});
 }
 if(path==='/sync/import-rules'&&['GET','POST'].includes(req.method)){
 if(req.method==='GET'){const rows=await db.prepare("SELECT id,data FROM import_rules WHERE household_id=? AND id LIKE 'rule:%' AND id>? ORDER BY id LIMIT 500").bind(u.household_id,new URL(req.url).searchParams.get('after')||'').all();return out(rows.results.map(r=>({id:r.id,data:JSON.parse(r.data)})));}
-const raw=await req.text();if(raw.length>50000)return out({error:'Too large'},413);
+const raw=await readText(req,50000);
 const rules=JSON.parse(raw);if(!Array.isArray(rules)||rules.length>100||rules.some(r=>!r||!/^rule:(cat|split):[a-f0-9]{64}$/.test(r.id)||!(r.id.startsWith('rule:cat:')?typeof r.data==='string'&&r.data.length<=200:typeof r.data==='number'&&Number.isFinite(r.data)&&r.data>=0&&r.data<=1e9)))return out({error:'Invalid rules'},400);
 if(rules.length)await db.batch(rules.map(r=>db.prepare("INSERT INTO import_rules(household_id,id,data,version,deleted) VALUES(?,?,?,1,0) ON CONFLICT(household_id,id) DO UPDATE SET data=excluded.data,version=import_rules.version+1").bind(u.household_id,r.id,JSON.stringify(r.data))));
 return out({stored:true});
@@ -268,7 +295,7 @@ if(req.method==='GET'){
 const result={};for(const t of tables)result[t]=await db.prepare("SELECT data,version FROM "+t+" WHERE household_id=? AND id='shared-v1'").bind(u.household_id).first();
 return out(result);
 }
-const raw=await req.text();if(raw.length>100000)return out({error:'Too large'},413);
+const raw=await readText(req,100000);
 const b=JSON.parse(raw),t=b.entity,v=b.version,d=b.data;
 if(!tables.includes(t)||!Number.isSafeInteger(v)||v<0)return out({error:'Invalid entity'},400);
 if(t==='budgets'?(!d||typeof d!=='object'||Array.isArray(d)||Object.entries(d).some(([k,n])=>k.length>200||typeof n!=='number'||!Number.isFinite(n)||n<0)):(!Array.isArray(d)||d.length>2000))return out({error:'Invalid data'},400);
@@ -285,7 +312,7 @@ const rows=await db.prepare("SELECT id,data,version,deleted FROM expenses WHERE 
 return out(rows.results.map(r=>({...r,data:JSON.parse(r.data)})));
 }
 if(path==='/sync/expenses'&&req.method==='POST'){
-const raw=await req.text();if(raw.length>16000)return out({error:'Too large'},413);
+const raw=await readText(req,16000);
 const b=JSON.parse(raw),id=String(b.id||''),v=b.version,d=b.data;
 if(!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id)||!Number.isSafeInteger(v)||v<0||typeof b.deleted!=='boolean'||!d||typeof d!=='object')return out({error:'Invalid record'},400);
 const clean={id};
@@ -310,7 +337,7 @@ const rows=await db.prepare("SELECT id,data,version,deleted FROM expenses WHERE 
 return out(rows.results.map(r=>({...r,data:JSON.parse(r.data)})));
 }
 if(path==='/sync/test'&&req.method==='POST'){
-const raw=await req.text();if(raw.length>4096)return out({error:'Too large'},413);
+const raw=await readText(req,4096);
 const b=JSON.parse(raw),id=String(b.id||''),v=b.version;
 if(!/^test-sync-[a-f0-9-]{36}$/.test(id)||!Number.isSafeInteger(v)||v<0||typeof b.deleted!=='boolean'||typeof b.label!=='string'||b.label.length>120||typeof b.amount!=='number'||!Number.isFinite(b.amount)||b.amount<0||b.amount>1000000)return out({error:'Invalid test record'},400);
 const data=JSON.stringify({label:b.label,amount:b.amount});
@@ -323,7 +350,7 @@ return out(row);
 
 if(path==='/members'&&req.method==='POST'){
 if(u.role!=='admin')return out({error:'Forbidden'},403);
-const raw=await req.text();if(raw.length>8192)return out({error:'Request too large'},413);
+const raw=await readText(req,8192);
 const b=JSON.parse(raw),email=String(b.email||'').trim().toLowerCase(),p=String(b.password||''),name=String(b.name||'').trim();
 if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.length>254||p.length<12||p.length>256||!name||name.length>100)return out({error:'Invalid input'},400);
 const id=crypto.randomUUID(),salt=random(),ph=await password(p,salt);
@@ -337,5 +364,5 @@ return out((await db.prepare('SELECT u.id,u.name,u.email,m.role FROM users u JOI
 
 if(path==='/logout'&&req.method==='POST'){await db.prepare('DELETE FROM sessions WHERE token_hash=?').bind(hash).run();return out({ok:true})}
 return out({error:'Not found'},404);
-}catch{return out({error:'Request failed'},400)}
+}catch(error){return error instanceof BodyTooLarge ? out({error:'Too large'},413) : out({error:'Request failed'},400)}
 }};

@@ -15,15 +15,21 @@ export async function requestVaultUnlock(store){
   const status=document.createElement('p');status.setAttribute('role','alert');
   const button=document.createElement('button');button.type='submit';button.textContent=exists?'Odemknout':'Vytvořit trezor';
   form.append(title,info,label);if(!exists)form.append(confirmLabel);form.append(button,status);screen.append(form);document.body.append(screen);
+  const backupLabel=document.createElement('label');
+  backupLabel.textContent='Nebo obnovte soubor zálohy a zadejte jeho původní heslo';
+  const backup=document.createElement('input');backup.type='file';backup.accept='.rfbackup,application/json';
+  backupLabel.append(backup);
+  if(!exists)form.insertBefore(backupLabel,confirmLabel);
+  backup.onchange=()=>{repeat.required=!backup.files.length;confirmLabel.hidden=!!backup.files.length;};
   const bio=document.createElement('button');bio.type='button';bio.textContent='Odemknout biometrikou';
   if(biometric)form.insertBefore(bio,status);
   bio.onclick=async()=>{if(button.disabled)return;button.disabled=bio.disabled=true;try{await store.unlockBiometric();password.value='';repeat.value='';screen.remove();resolve()}catch{status.textContent='Biometrické odemknutí selhalo. Použijte heslo.';button.disabled=bio.disabled=false}};
   form.onsubmit=async e=>{
    e.preventDefault();if(button.disabled)return;
-   if(!exists&&password.value!==repeat.value){status.textContent='Hesla se neshodují.';return}
+   if(!exists&&!backup.files.length&&password.value!==repeat.value){status.textContent='Hesla se neshodují.';return}
    button.disabled=bio.disabled=true;status.textContent='Probíhá ověření…';
-   try{if(exists)await store.unlock(password.value);else await store.setup(password.value);password.value='';repeat.value='';screen.remove();resolve();}
-   catch{status.textContent='Trezor nelze otevřít. Zkontrolujte heslo nebo dostupnost úložiště.';password.value='';repeat.value='';button.disabled=bio.disabled=false;password.focus();}
+   try{if(exists)await store.unlock(password.value);else if(backup.files.length)await store.restoreBackup(backup.files[0],password.value);else await store.setup(password.value);password.value='';repeat.value='';screen.remove();resolve();}
+   catch{status.textContent='Trezor nelze otevřít. Zkontrolujte heslo, soubor zálohy a dostupné místo.';password.value='';repeat.value='';button.disabled=bio.disabled=false;password.focus();}
   };
   password.focus();
  });
