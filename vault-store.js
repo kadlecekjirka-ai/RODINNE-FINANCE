@@ -97,9 +97,20 @@ export async function openVaultStore(){
   if(start!==epoch||!key)throw Error('Trezor byl zamčen.');
   return new File([content],meta.name,{type:meta.type,lastModified:meta.lastModified});
  }
+ async function fileUsage(){
+  if(!key)throw Error('Trezor je zamčen.');
+  const start=epoch;
+  const files=await new Promise((resolve,reject)=>{
+   const tx=db.transaction('records','readonly'),req=tx.objectStore('records').openCursor(IDBKeyRange.bound('file:','file:\uffff')),items=[];
+   req.onsuccess=()=>{const c=req.result;if(!c)return;const v=c.value;items.push({id:String(c.key).slice(5),bytes:new TextEncoder().encode(JSON.stringify(v)).byteLength});c.continue()};
+   tx.oncomplete=()=>resolve(items);tx.onabort=()=>reject(tx.error);tx.onerror=()=>reject(tx.error);
+  });
+  if(start!==epoch||!key)throw Error('Trezor byl zamčen.');
+  return {files,bytes:files.reduce((n,f)=>n+f.bytes,0)};
+ }
  async function removeFile(id){
   if(!key)throw Error('Trezor je zamčen.');
   await transaction('readwrite',s=>s.delete('file:'+id));
  }
- return {enableBiometric,unlockBiometric,disableBiometric,hasBiometric:async()=>!!(await get('config'))?.biometric,writeFile,readFile,removeFile,exists:async()=>!!await get('config'),setup,unlock,lock,write,read,isUnlocked:()=>!!key,close(){lock();db.close()}};
+ return {fileUsage,enableBiometric,unlockBiometric,disableBiometric,hasBiometric:async()=>!!(await get('config'))?.biometric,writeFile,readFile,removeFile,exists:async()=>!!await get('config'),setup,unlock,lock,write,read,isUnlocked:()=>!!key,close(){lock();db.close()}};
 }
