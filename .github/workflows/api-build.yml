@@ -22,6 +22,7 @@ jobs:
         run: npm install --no-audit --no-fund
       - name: Test local vault
         run: node api-build/vault-test.mjs
+      - run: node api-build/vault-state-test.mjs
       - name: Bundle API
         working-directory: api-build
         run: npm run build
