@@ -60,6 +60,21 @@ await bootstrapVault(async ({state,store,initial})=>{
  const refreshCache=async()=>{try{const u=await store.fileUsage();const max=cacheMB*1000000;cacheBar.max=max;cacheBar.value=Math.min(u.bytes,max);cacheUsage.textContent=(u.bytes/1000000).toFixed(2)+' MB / '+cacheMB+' MB · '+u.files.length+' souborů'+(u.bytes>max?' · Limit překročen, kopie zatím zachovány.':'')}catch{cacheUsage.textContent='Obsazenost nelze zjistit.'}};
  cacheRefresh.onclick=refreshCache;
  cacheLimit.onchange=async()=>{const previous=cacheMB;cacheMB=Number(cacheLimit.value);db.cacheMB=cacheMB;try{await state.write('rf1',db)}catch{cacheMB=previous;db.cacheMB=previous;cacheLimit.value=String(previous);alert('Limit se nepodařilo uložit.')}await refreshCache()};
+ const cloudUsage=document.createElement('p'),cloudBar=document.createElement('progress'),cloudRefresh=document.createElement('button');
+ cloudRefresh.type='button';cloudRefresh.textContent='Aktualizovat cloudovou kapacitu';cloudBar.hidden=true;cloudUsage.textContent='Cloudová kapacita: nezjištěna';
+ cachePanel.append(cloudUsage,cloudBar,cloudRefresh);
+ async function refreshCloud(){
+  cloudRefresh.disabled=true;cloudBar.hidden=true;
+  try{const token=window.rfAuthToken();if(!token)throw Error('Přihlaste se.');
+   const response=await fetch('https://rodinne-finance-api.kadlecekjirka.workers.dev/storage/usage',{headers:{Authorization:'Bearer '+token},cache:'no-store'});
+   if(!response.ok)throw Error('Server nedostupný nebo relace neplatná.');
+   const u=await response.json();if(!Number.isFinite(u.bytes)||u.bytes<0||u.limit!==5000000000||!Number.isInteger(u.files)||u.files<0)throw Error('Neplatná odpověď serveru.');
+   if(locking||token!==window.rfAuthToken())return;
+   cloudBar.max=u.limit;cloudBar.value=Math.min(u.bytes,u.limit);cloudBar.hidden=false;
+   cloudUsage.textContent='Cloud: '+(u.bytes/1000000).toFixed(2)+' MB / 5 GB · '+u.files+' souborů';
+  }catch(e){cloudUsage.textContent='Cloudová kapacita: '+e.message}finally{cloudRefresh.disabled=false}
+ }
+ cloudRefresh.onclick=refreshCloud;
  void refreshCache();
 
  bioForm.onsubmit=async e=>{e.preventDefault();if(locking||bioButton.disabled)return;bioButton.disabled=true;const password=bioPassword.value;bioPassword.value='';try{if(bioEnabled)await store.disableBiometric(password);else await store.enableBiometric(password);bioEnabled=await store.hasBiometric();bioDraw();bioStatus.textContent=bioEnabled?'Biometrika aktivována.':'Biometrika deaktivována.'}catch(e){bioStatus.textContent='Operace selhala: '+e.message}finally{bioButton.disabled=false}};
