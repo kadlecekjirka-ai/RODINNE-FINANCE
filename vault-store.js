@@ -29,6 +29,42 @@ export async function openVaultStore(){
   if(start!==epoch)throw Error('Trezor byl zamčen.');
   key=candidate;
  }
+ async function enableBiometric(password){
+  if(!key||!navigator.credentials||!window.PublicKeyCredential)throw Error('Biometrika není dostupná.');
+  const start=epoch,config=await get('config'),raw=await vault.unwrapPassword(password,config);
+  try{
+   const candidate=await vault.importDataKey(raw);
+   await vault.open(candidate,'check',config.check);
+   const salt=crypto.getRandomValues(new Uint8Array(32));
+   const credential=await navigator.credentials.create({publicKey:{challenge:crypto.getRandomValues(new Uint8Array(32)),rp:{name:'Rodinné finance'},user:{id:crypto.getRandomValues(new Uint8Array(32)),name:'local-vault',displayName:'Rodinné finance – trezor'},pubKeyCredParams:[{type:'public-key',alg:-7},{type:'public-key',alg:-257}],authenticatorSelection:{authenticatorAttachment:'platform',residentKey:'required',userVerification:'required'},attestation:'none',timeout:60000,extensions:{prf:{eval:{first:salt}}}}});
+   if(!credential)throw Error('Registrace zrušena.');
+   const result=await navigator.credentials.get({publicKey:{challenge:crypto.getRandomValues(new Uint8Array(32)),allowCredentials:[{type:'public-key',id:credential.rawId}],userVerification:'required',timeout:60000,extensions:{prf:{eval:{first:salt}}}}});
+   const secret=result?.getClientExtensionResults()?.prf?.results?.first;
+   if(!secret||secret.byteLength!==32)throw Error('Zařízení nepodporuje WebAuthn PRF.');
+   const wrapping=await vault.importDataKey(secret);
+   new Uint8Array(secret).fill(0);
+   const wrapped=await vault.seal(wrapping,'biometric-key',raw);
+   if(start!==epoch||!key)throw Error('Trezor byl zamčen.');
+   await transaction('readwrite',s=>s.put({...config,biometric:{id:credential.rawId,salt,wrapped}},'config'));
+  }finally{raw.fill(0)}
+ }
+ async function unlockBiometric(){
+  const start=++epoch;key=null;
+  const config=await get('config'),b=config?.biometric;
+  if(!b)throw Error('Biometrika není nastavena.');
+  const result=await navigator.credentials.get({publicKey:{challenge:crypto.getRandomValues(new Uint8Array(32)),allowCredentials:[{type:'public-key',id:b.id}],userVerification:'required',timeout:60000,extensions:{prf:{eval:{first:b.salt}}}}});
+  const secret=result?.getClientExtensionResults()?.prf?.results?.first;
+  if(!secret||secret.byteLength!==32)throw Error('Biometrické odemknutí není dostupné.');
+  const wrapping=await vault.importDataKey(secret);new Uint8Array(secret).fill(0);
+  const raw=await vault.open(wrapping,'biometric-key',b.wrapped);
+  try{const candidate=await vault.importDataKey(raw);await vault.open(candidate,'check',config.check);if(start!==epoch)throw Error('Trezor byl zamčen.');key=candidate;}finally{raw.fill(0)}
+ }
+ async function disableBiometric(password){
+  if(!key)throw Error('Trezor je zamčen.');
+  const start=epoch,config=await get('config');await vault.unlock(password,config);
+  if(start!==epoch||!key)throw Error('Trezor byl zamčen.');
+  delete config.biometric;await transaction('readwrite',s=>s.put(config,'config'));
+ }
  function lock(){epoch++;key=null}
  async function write(id,value){
   if(!key||id==='config')throw Error('Trezor je zamčen.');
@@ -65,5 +101,5 @@ export async function openVaultStore(){
   if(!key)throw Error('Trezor je zamčen.');
   await transaction('readwrite',s=>s.delete('file:'+id));
  }
- return {writeFile,readFile,removeFile,exists:async()=>!!await get('config'),setup,unlock,lock,write,read,isUnlocked:()=>!!key,close(){lock();db.close()}};
+ return {enableBiometric,unlockBiometric,disableBiometric,hasBiometric:async()=>!!(await get('config'))?.biometric,writeFile,readFile,removeFile,exists:async()=>!!await get('config'),setup,unlock,lock,write,read,isUnlocked:()=>!!key,close(){lock();db.close()}};
 }
