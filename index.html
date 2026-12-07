@@ -75,6 +75,14 @@ await bootstrapVault(async ({state,store,initial})=>{
   }catch(e){cloudUsage.textContent='Cloudová kapacita: '+e.message}finally{cloudRefresh.disabled=false}
  }
  cloudRefresh.onclick=refreshCloud;
+ const cleanButton=document.createElement('button'),autoClean=document.createElement('input'),autoLabel=document.createElement('label');
+ cleanButton.type='button';cleanButton.textContent='Uvolnit místní kopie účtenek';autoClean.type='checkbox';autoClean.checked=db.autoCleanReceipts!==false;autoLabel.append(autoClean,document.createTextNode(' Automaticky čistit nad limitem'));cachePanel.append(autoLabel,cleanButton);
+ autoClean.onchange=async()=>{const previous=db.autoCleanReceipts;db.autoCleanReceipts=autoClean.checked;try{await state.write('rf1',db)}catch{db.autoCleanReceipts=previous;autoClean.checked=previous!==false;alert('Nastavení se nepodařilo uložit.')}};
+ let cleaning=false;
+ async function cleanCache(all=false){if(cleaning||locking||!navigator.onLine||!window.rfAuthToken()||window.rfWorkBusy?.())return;cleaning=true;cleanButton.disabled=true;try{const u=await store.fileUsage();if(all||u.bytes>cacheMB*1000000){const result=await window.rfCleanReceiptCache(all);if(all)alert('Odstraněno místních kopií: '+result.removed+'. Cloudové originály zůstávají.')}}catch(e){if(all)alert(e.message)}finally{cleaning=false;cleanButton.disabled=false;await refreshCache()}}
+ cleanButton.onclick=()=>{if(confirm('Odstranit pouze ověřené synchronizované místní kopie?'))void cleanCache(true)};
+ setInterval(()=>{if(db.autoCleanReceipts!==false)void cleanCache()},60000);
+
  void refreshCache();
 
  bioForm.onsubmit=async e=>{e.preventDefault();if(locking||bioButton.disabled)return;bioButton.disabled=true;const password=bioPassword.value;bioPassword.value='';try{if(bioEnabled)await store.disableBiometric(password);else await store.enableBiometric(password);bioEnabled=await store.hasBiometric();bioDraw();bioStatus.textContent=bioEnabled?'Biometrika aktivována.':'Biometrika deaktivována.'}catch(e){bioStatus.textContent='Operace selhala: '+e.message}finally{bioButton.disabled=false}};
