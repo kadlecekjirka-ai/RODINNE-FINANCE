@@ -1,6 +1,6 @@
 // Standalone unlock screen; application bootstrap must await this function.
 export async function requestVaultUnlock(store){
- const exists=await store.exists();
+ const exists=await store.exists(), biometric=exists&&await store.hasBiometric();
  return new Promise(resolve=>{
   const screen=document.createElement('section');
   screen.style.cssText='position:fixed;inset:0;z-index:2147483647;background:#eef4f1;color:#163c36;display:grid;place-items:center;padding:24px;overflow:auto';
@@ -15,12 +15,15 @@ export async function requestVaultUnlock(store){
   const status=document.createElement('p');status.setAttribute('role','alert');
   const button=document.createElement('button');button.type='submit';button.textContent=exists?'Odemknout':'Vytvořit trezor';
   form.append(title,info,label);if(!exists)form.append(confirmLabel);form.append(button,status);screen.append(form);document.body.append(screen);
+  const bio=document.createElement('button');bio.type='button';bio.textContent='Odemknout biometrikou';
+  if(biometric)form.insertBefore(bio,status);
+  bio.onclick=async()=>{if(button.disabled)return;button.disabled=bio.disabled=true;try{await store.unlockBiometric();password.value='';repeat.value='';screen.remove();resolve()}catch{status.textContent='Biometrické odemknutí selhalo. Použijte heslo.';button.disabled=bio.disabled=false}};
   form.onsubmit=async e=>{
    e.preventDefault();if(button.disabled)return;
    if(!exists&&password.value!==repeat.value){status.textContent='Hesla se neshodují.';return}
-   button.disabled=true;status.textContent='Probíhá ověření…';
+   button.disabled=bio.disabled=true;status.textContent='Probíhá ověření…';
    try{if(exists)await store.unlock(password.value);else await store.setup(password.value);password.value='';repeat.value='';screen.remove();resolve();}
-   catch{status.textContent='Trezor nelze otevřít. Zkontrolujte heslo nebo dostupnost úložiště.';password.value='';repeat.value='';button.disabled=false;password.focus();}
+   catch{status.textContent='Trezor nelze otevřít. Zkontrolujte heslo nebo dostupnost úložiště.';password.value='';repeat.value='';button.disabled=bio.disabled=false;password.focus();}
   };
   password.focus();
  });
