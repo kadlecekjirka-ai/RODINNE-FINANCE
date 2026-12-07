@@ -82,6 +82,12 @@ test('API auth, household scopes, optimistic sync and request size limits',async
  const pdf=new TextEncoder().encode('%PDF-1.4 test document');
  const hash=Buffer.from(await crypto.subtle.digest('SHA-256',pdf)).toString('hex');
  const receipt={id,date:'2026-12-07',shop:'Lidl',total:245,items:[],hash};
+ assert.equal((await request('/sync/receipts',{token:first,body:{id,version:0,deleted:false,data:{
+  ...receipt,items:[{name:'Invalid',cat:'Potraviny',amount:'not a number',qty:1}],
+ }}})).status,400);
+ assert.equal((await request('/sync/settings',{token:first,body:{entity:'plans',version:0,data:[{
+  id,name:'Invalid',cat:'Potraviny',date:'2026-12-07',amount:'not a number',interval:'Měsíčně',
+ }]}})).status,400);
  assert.equal((await request('/sync/receipts',{token:first,body:{id,version:0,deleted:false,data:receipt}})).status,200);
  const fileCommand=(token,body)=>worker.fetch(new Request('https://api-preview.example/receipt-file/'+id,{
   method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/pdf'},body,

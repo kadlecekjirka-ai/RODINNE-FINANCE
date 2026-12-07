@@ -235,6 +235,8 @@ const raw=await readText(req,150000);
 const b=JSON.parse(raw),id=b.id,v=b.version,d=b.data;
 if(!/^[a-f0-9-]{36}$/i.test(id)||!Number.isSafeInteger(v)||v<0||typeof b.deleted!=='boolean'||!d||d.id!==id)return out({error:'Invalid receipt'},400);
 if(!b.deleted&&(!Array.isArray(d.items)||d.items.length>1000||typeof d.shop!=='string'||typeof d.date!=='string'||!Number.isFinite(d.total)||d.total<=0||!/^([a-f0-9]{64})?$/.test(d.hash||'')))return out({error:'Invalid receipt data'},400);
+if(!b.deleted&&d.items.some(item=>!item||typeof item.name!=='string'||typeof item.cat!=='string'||
+ !Number.isFinite(item.amount)||!Number.isFinite(item.qty)||item.qty<=0))return out({error:'Invalid receipt item'},400);
 const data=JSON.stringify(d),hash=d.hash||null;let row;
 if(v===0&&!b.deleted){if(hash&&await db.prepare("SELECT id FROM receipts WHERE household_id=? AND file_hash=? AND deleted=0").bind(u.household_id,hash).first())return out({error:'Duplicate receipt'},409);
 row=await db.prepare("INSERT INTO receipts(household_id,id,data,file_hash,version,updated_by,deleted) VALUES(?,?,?,?,1,?,0) ON CONFLICT(household_id,id) DO NOTHING RETURNING version").bind(u.household_id,id,data,hash,u.id).first();}
@@ -301,6 +303,8 @@ if(!tables.includes(t)||!Number.isSafeInteger(v)||v<0)return out({error:'Invalid
 if(t==='budgets'?(!d||typeof d!=='object'||Array.isArray(d)||Object.entries(d).some(([k,n])=>k.length>200||typeof n!=='number'||!Number.isFinite(n)||n<0)):(!Array.isArray(d)||d.length>2000))return out({error:'Invalid data'},400);
 if(t==='categories'&&d.some(x=>typeof x!=='string'||x.length>200))return out({error:'Invalid category'},400);
 if(['plans','shopping'].includes(t)&&d.some(x=>!x||typeof x!=='object'||typeof x.id!=='string'||!/^[a-f0-9-]{36}$/i.test(x.id)))return out({error:'Invalid item'},400);
+if(t==='plans'&&d.some(x=>!Number.isFinite(x.amount)||x.amount<=0||typeof x.name!=='string'||typeof x.cat!=='string'||
+ typeof x.date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(x.date)||!['Měsíčně','Čtvrtletně','Pololetně','Ročně','Sezónně'].includes(x.interval)))return out({error:'Invalid plan'},400);
 const data=JSON.stringify(d);let row;
 if(v===0)row=await db.prepare("INSERT INTO "+t+"(household_id,id,data,version,deleted) VALUES(?,'shared-v1',?,1,0) ON CONFLICT(household_id,id) DO NOTHING RETURNING version").bind(u.household_id,data).first();
 else row=await db.prepare("UPDATE "+t+" SET data=?,version=version+1 WHERE household_id=? AND id='shared-v1' AND version=? RETURNING version").bind(data,u.household_id,v).first();
