@@ -62,3 +62,7 @@ Místní záloha obsahuje dostupné soubory v zařízení, místní finanční d
 - Synchronizovaná data v této verzi chrání HTTPS, domácnost a cloudové úložiště. Šifrovaný místní trezor používá AES-GCM, jeho klíč je zabalený klíčem odvozeným pomocí PBKDF2-SHA-256 (600 000 iterací) a volitelně klíčem z WebAuthn PRF. Cloudová synchronizace v současném protokolu neposkytuje koncové šifrování.
 
 [Hlavičky statických Workers](https://developers.cloudflare.com/workers/static-assets/headers/) · [D1 Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/) · [Verze a nasazení Workers](https://developers.cloudflare.com/workers/versions-and-deployments/) · [Web Share Target](https://developer.mozilla.org/en-US/docs/Web/Progressive_web_apps/Manifest/Reference/share_target)
+
+### Produkční sestavení z GitHubu
+
+Cloudflare Builds používá větev `vault-integration` pro oba Workery. `rodinne-finance-api` sestavuje z adresáře `api-build` s konfigurací `api-build/wrangler.jsonc`. `rodinne-finance` sestavuje z kořene s proměnnou `RF_API_ORIGIN` nastavenou na produkční origin API. Vydání ověřte přes `GET /` na produkčním API a otevřením webové aplikace v novém profilu.
