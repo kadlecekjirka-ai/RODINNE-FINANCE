@@ -52,7 +52,7 @@ const digest = createHash('sha256').update(serviceWorker);
 for (const asset of assets) digest.update(asset).update(readFileSync('dist/'+asset.split('?')[0]));
 writeFileSync('dist/sw.js',serviceWorker
  .replace('__BUILD_ID__',digest.digest('hex').slice(0,20))
- .replace('/* PRECACHE */ []',JSON.stringify(assets)));
+ .replace('/* PRECACHE */ []',JSON.stringify(['./', ...assets.filter(asset => asset !== 'index.html')])));
 writeFileSync('dist/_headers',`/*
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY

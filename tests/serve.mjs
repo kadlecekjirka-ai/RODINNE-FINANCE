@@ -11,6 +11,7 @@ const types={'.html':'text/html','.js':'text/javascript','.mjs':'text/javascript
  '.json':'application/json','.svg':'image/svg+xml','.wasm':'application/wasm'};
 createServer(async(request,response)=>{
  const pathname=new URL(request.url,'http://127.0.0.1').pathname;
+ if(pathname==='/index.html'){response.writeHead(308,{Location:'/'}).end();return;}
  const relative=normalize(pathname==='/'?'/index.html':pathname).slice(1);
  const file=join('dist',relative);
  if(dirname(file)!=='dist'&&!dirname(file).startsWith('dist/')){

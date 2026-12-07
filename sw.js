@@ -35,7 +35,7 @@ self.addEventListener('fetch', event => {
  if (!shell && !ASSETS.some(path => new URL(path, scope).href === url.href)) return;
  event.respondWith((async () => {
   const cache = await caches.open(CACHE);
-  return await cache.match(shell ? new URL('index.html', scope) : request) || fetch(request);
+  return await cache.match(shell ? scope.href : request) || fetch(request);
  })());
 });
 
