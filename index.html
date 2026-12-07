@@ -52,6 +52,16 @@ await bootstrapVault(async ({state,store,initial})=>{
  let bioEnabled=await store.hasBiometric();
  const bioDraw=()=>{bioButton.textContent=bioEnabled?'Deaktivovat biometriku':'Aktivovat biometrické odemykání'};
  bioDraw();bioForm.append(bioPassword,bioButton,bioStatus);lockSelect.after(bioForm);
+ const cachePanel=document.createElement('section'),cacheLabel=document.createElement('label'),cacheLimit=document.createElement('select'),cacheUsage=document.createElement('p'),cacheBar=document.createElement('progress'),cacheRefresh=document.createElement('button');
+ cacheLabel.textContent='Limit místních kopií účtenek: ';cacheRefresh.type='button';cacheRefresh.textContent='Aktualizovat obsazenost';
+ let cacheMB=[50,100,250,500].includes(db.cacheMB)?db.cacheMB:100;
+ for(const n of [50,100,250,500]){const o=document.createElement('option');o.value=n;o.textContent=n+' MB';cacheLimit.append(o)}
+ cacheLimit.value=String(cacheMB);cacheLabel.append(cacheLimit);cachePanel.append(cacheLabel,cacheUsage,cacheBar,cacheRefresh);bioForm.after(cachePanel);
+ const refreshCache=async()=>{try{const u=await store.fileUsage();const max=cacheMB*1000000;cacheBar.max=max;cacheBar.value=Math.min(u.bytes,max);cacheUsage.textContent=(u.bytes/1000000).toFixed(2)+' MB / '+cacheMB+' MB · '+u.files.length+' souborů'+(u.bytes>max?' · Limit překročen, kopie zatím zachovány.':'')}catch{cacheUsage.textContent='Obsazenost nelze zjistit.'}};
+ cacheRefresh.onclick=refreshCache;
+ cacheLimit.onchange=async()=>{const previous=cacheMB;cacheMB=Number(cacheLimit.value);db.cacheMB=cacheMB;try{await state.write('rf1',db)}catch{cacheMB=previous;db.cacheMB=previous;cacheLimit.value=String(previous);alert('Limit se nepodařilo uložit.')}await refreshCache()};
+ void refreshCache();
+
  bioForm.onsubmit=async e=>{e.preventDefault();if(locking||bioButton.disabled)return;bioButton.disabled=true;const password=bioPassword.value;bioPassword.value='';try{if(bioEnabled)await store.disableBiometric(password);else await store.enableBiometric(password);bioEnabled=await store.hasBiometric();bioDraw();bioStatus.textContent=bioEnabled?'Biometrika aktivována.':'Biometrika deaktivována.'}catch(e){bioStatus.textContent='Operace selhala: '+e.message}finally{bioButton.disabled=false}};
 
  lockSelect.onchange=async()=>{const previous=lockMinutes;lockMinutes=Number(lockSelect.value);db.lockMinutes=lockMinutes;try{await state.write('rf1',db)}catch(e){lockMinutes=previous;db.lockMinutes=previous;lockSelect.value=String(previous);alert('Nastavení se nepodařilo uložit.')}};
