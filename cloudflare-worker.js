@@ -217,6 +217,9 @@ row=await db.prepare("INSERT INTO receipts(household_id,id,data,file_hash,versio
 else if(v>0)row=await db.prepare("UPDATE receipts SET data=?,version=version+1,deleted=?,updated_by=?,updated_at=CURRENT_TIMESTAMP WHERE household_id=? AND id=? AND version=? AND deleted=0 RETURNING version").bind(data,b.deleted?1:0,u.id,u.household_id,id,v).first();
 if(!row)return out({error:'Version conflict'},409);if(b.deleted)await env.RECEIPTS.delete(u.household_id+'/'+id);return out(row);
 }
+if(path==='/storage/usage'&&req.method==='GET'){
+let bytes=0,files=0,cursor;do{const page=await env.RECEIPTS.list({prefix:u.household_id+'/',cursor});for(const obj of page.objects){bytes+=obj.size;files++}cursor=page.truncated?page.cursor:undefined;}while(cursor);return out({bytes,files,limit:5000000000});
+}
 if(path.startsWith('/receipt-file/')&&['GET','POST'].includes(req.method)){
 const id=path.slice(14);if(!/^[a-f0-9-]{36}$/i.test(id))return out({error:'Invalid id'},400);
 const row=await db.prepare("SELECT file_hash,storage_key FROM receipts WHERE household_id=? AND id=? AND deleted=0").bind(u.household_id,id).first();if(!row)return out({error:'Not found'},404);
