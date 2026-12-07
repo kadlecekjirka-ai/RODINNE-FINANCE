@@ -1,4 +1,4 @@
-import {generateRegistrationOptions,verifyRegistrationResponse} from './api-build/node_modules/@simplewebauthn/server/esm/index.js';
+import {generateRegistrationOptions,verifyRegistrationResponse,generateAuthenticationOptions,verifyAuthenticationResponse} from './api-build/node_modules/@simplewebauthn/server/esm/index.js';
 const enc=new TextEncoder();
 const hex=b=>Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,'0')).join('');
 const random=()=>hex(crypto.getRandomValues(new Uint8Array(32)));
@@ -63,6 +63,36 @@ const h=await digest(env.AUTH_SECRET+':recovery:'+code),salt=random(),next=await
 const result=await db.batch([db.prepare('UPDATE users SET password_hash=?,password_salt=? WHERE id=? AND EXISTS(SELECT 1 FROM recovery_codes WHERE user_id=? AND code_hash=?)').bind(next,salt,admin.id,admin.id,h),db.prepare('DELETE FROM sessions WHERE user_id=? AND EXISTS(SELECT 1 FROM users WHERE id=? AND password_hash=?)').bind(admin.id,admin.id,next),db.prepare('DELETE FROM recovery_codes WHERE user_id=? AND code_hash=? AND EXISTS(SELECT 1 FROM users WHERE id=? AND password_hash=?)').bind(admin.id,h,admin.id,next)]);
 if(!result[0].meta.changes)return out({error:'Invalid credentials'},401);
 await db.prepare('DELETE FROM auth_attempts WHERE identifier=?').bind(key).run();return out({reset:true});
+}
+if(path==='/passkeys/login/options'&&req.method==='POST'){
+const raw=await req.text();if(raw.length>2048)return out({error:'Too large'},413);
+const b=JSON.parse(raw),email=String(b.email||'').trim().toLowerCase();
+if(email.length>254||!email.includes('@'))return out({error:'Invalid request'},400);
+const now=Date.now(),key=await digest('passkey-login:'+email);
+const attempt=await db.prepare("INSERT INTO auth_attempts(identifier,attempts,window_start,blocked_until) VALUES(?,1,?,0) ON CONFLICT(identifier) DO UPDATE SET attempts=CASE WHEN window_start<? THEN 1 ELSE attempts+1 END,window_start=CASE WHEN window_start<? THEN excluded.window_start ELSE window_start END RETURNING attempts").bind(key,now,now-900000,now-900000).first();
+if(attempt.attempts>10)return out({error:'Try later'},429);
+const account=await db.prepare('SELECT id FROM users WHERE email=? AND active=1').bind(email).first();
+if(!account)return out({error:'Passkey unavailable'},401);
+const rows=(await db.prepare('SELECT credential_id FROM passkeys WHERE user_id=?').bind(account.id).all()).results;
+if(!rows.length)return out({error:'Passkey unavailable'},401);
+const options=await generateAuthenticationOptions({rpID:new URL(origin).hostname,userVerification:'required',allowCredentials:rows.map(r=>({id:r.credential_id}))});
+const id=crypto.randomUUID();
+await db.batch([db.prepare('DELETE FROM passkey_challenges WHERE expires_at<=?').bind(now),db.prepare('INSERT INTO passkey_challenges(id,challenge,purpose,user_id,expires_at) VALUES(?,?,?,?,?)').bind(id,options.challenge,'authentication',account.id,now+300000)]);
+return out({id,options});
+}
+if(path==='/passkeys/login/verify'&&req.method==='POST'){
+const raw=await req.text();if(raw.length>65536)return out({error:'Too large'},413);
+const b=JSON.parse(raw);if(typeof b.id!=='string'||typeof b.response?.id!=='string')return out({error:'Invalid request'},400);
+const ch=await db.prepare("DELETE FROM passkey_challenges WHERE id=? AND purpose='authentication' AND expires_at>? RETURNING challenge,user_id").bind(b.id,Date.now()).first();
+if(!ch)return out({error:'Expired challenge'},401);
+const c=await db.prepare('SELECT p.* FROM passkeys p JOIN users u ON u.id=p.user_id WHERE p.credential_id=? AND p.user_id=? AND u.active=1').bind(b.response.id,ch.user_id).first();
+if(!c)return out({error:'Invalid credential'},401);
+const result=await verifyAuthenticationResponse({response:b.response,expectedChallenge:ch.challenge,expectedOrigin:origin,expectedRPID:new URL(origin).hostname,requireUserVerification:true,credential:{id:c.credential_id,publicKey:Uint8Array.from(atob(c.public_key),x=>x.charCodeAt(0)),counter:c.counter,transports:JSON.parse(c.transports)}});
+if(!result.verified)return out({error:'Verification failed'},401);
+const now=Date.now(),token=random(),sessionId=crypto.randomUUID();
+const updates=await db.batch([db.prepare('UPDATE passkeys SET counter=?,last_used_at=? WHERE credential_id=? AND user_id=? AND counter=?').bind(result.authenticationInfo.newCounter,now,c.credential_id,c.user_id,c.counter),db.prepare('INSERT INTO sessions(id,user_id,token_hash,expires_at) SELECT ?,?,?,? WHERE changes()=1 AND EXISTS(SELECT 1 FROM users WHERE id=? AND active=1)').bind(sessionId,c.user_id,await digest(env.AUTH_SECRET+token),now+2592000000,c.user_id)]);
+if(!updates[1].meta.changes)return out({error:'Credential changed'},409);
+return out({token});
 }
 const token=(req.headers.get('Authorization')||'').replace(/^Bearer /,'');
 if(!/^[a-f0-9]{64}$/.test(token))return out({error:'Unauthorized'},401);
