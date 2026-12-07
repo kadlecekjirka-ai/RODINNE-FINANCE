@@ -1,0 +1,30 @@
+name: API build validation
+on:
+  push:
+    paths:
+      - 'cloudflare-worker.js'
+      - 'api-build/**'
+      - '.github/workflows/api-build.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install build dependencies
+        working-directory: api-build
+        run: npm install --no-audit --no-fund
+      - name: Bundle API
+        working-directory: api-build
+        run: npm run build
+      - name: Check bundled module syntax
+        run: node --input-type=module --check < api-build/dist/worker.js
+      - uses: actions/upload-artifact@v4
+        with:
+          name: finance-api-bundle
+          path: api-build/dist/worker.js
