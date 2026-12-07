@@ -229,3 +229,33 @@ test('routes a shared Raiffeisenbank PDF into the verified bank import',async({p
  await expect(page.getByRole('button',{name:'Načíst sdílený výpis'})).toBeHidden();
  await expect(page.getByRole('heading',{name:'Účtenky',exact:true})).toBeHidden();
 });
+
+test('automatically saves an economical receipt image without a quality selector',async({page})=>{
+ await page.goto('/');
+ await openVault(page);
+ await page.getByRole('button',{name:'Účtenky',exact:true}).click();
+ const saved=await page.evaluate(async()=>{
+  const canvas=document.createElement('canvas');
+  canvas.width=3000;canvas.height=1200;
+  const ctx=canvas.getContext('2d');
+  ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.fillStyle='black';ctx.font='52px sans-serif';ctx.fillText('TEST RECEIPT',30,100);
+  const image=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
+  // Append trailing bytes to make the fixture unambiguously larger than its JPEG.
+  receiptSource=new File([image,new Uint8Array(200000)],'test.png',{type:'image/png'});
+  receiptDraft={shop:'Test',date:'2026-12-07',total:100,pay:'Hotově',
+   items:[{name:'Test',qty:1,unit:'ks',amount:100,cat:'Potraviny'}]};
+  showReceiptReview();
+  const qualityOption=document.querySelector('#receiptReview option[value="small"]');
+  await saveReceipt();
+  const data=await window.rfVaultState.read('rf1');
+  const file=await window.rfVaultStore.readFile(data.receipts[0].id);
+  const bitmap=await createImageBitmap(file);
+  const result={type:file.type,width:bitmap.width,smaller:file.size<200000,hasQualityOption:!!qualityOption};
+  bitmap.close();
+  const pdf=new File(['%PDF-fixture'],'test.pdf',{type:'application/pdf'});
+  result.pdfUnchanged=await compressReceipt(pdf)===pdf;
+  return result;
+ });
+ expect(saved).toEqual({type:'image/jpeg',width:2400,smaller:true,hasQualityOption:false,pdfUnchanged:true});
+});
