@@ -5,7 +5,7 @@ async function digest(s){return hex(await crypto.subtle.digest('SHA-256',enc.enc
 async function password(p,s){const k=await crypto.subtle.importKey('raw',enc.encode(p),'PBKDF2',false,['deriveBits']);return hex(await crypto.subtle.deriveBits({name:'PBKDF2',salt:enc.encode(s),iterations:100000,hash:'SHA-256'},k,256))}
 function equal(a,b){if(typeof a!=='string'||typeof b!=='string'||a.length!==b.length)return false;let d=0;for(let i=0;i<a.length;i++)d|=a.charCodeAt(i)^b.charCodeAt(i);return d===0}
 export default {async fetch(req,env){
-const origin='https://kadlecekjirka-ai.github.io';
+const origin='https://rodinne-finance.kadlecekjirka.workers.dev';
 const headers={'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Headers':'Content-Type, Authorization','Access-Control-Allow-Methods':'GET, POST, OPTIONS','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
 const out=(v,status=200)=>Response.json(v,{status,headers});
 const path=new URL(req.url).pathname;
