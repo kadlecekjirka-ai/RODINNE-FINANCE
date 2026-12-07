@@ -18,7 +18,16 @@ export async function openVaultStore(){
    tx.onerror=()=>reject(tx.error);
   });
  }
+ db.onversionchange=()=>{lock();db.close();};
  const get=id=>transaction('readonly',s=>s.get(id));
+ function readPrf(credential,id){
+  const expected=new Uint8Array(id),actual=new Uint8Array(credential?.rawId);
+  const secret=credential?.getClientExtensionResults()?.prf?.results?.first;
+  if(!expected.length||actual.length!==expected.length||!actual.every((b,i)=>b===expected[i])||secret?.byteLength!==32){
+   throw Error('Ověřovací prostředek neposkytl WebAuthn PRF pro tento trezor.');
+  }
+  return secret;
+ }
  async function setup(password){
   const created=await vault.create(password);
   await transaction('readwrite',s=>s.add(created.config,'config'));
@@ -40,8 +49,7 @@ export async function openVaultStore(){
    const credential=await navigator.credentials.create({publicKey:{challenge:crypto.getRandomValues(new Uint8Array(32)),rp:{name:'Rodinné finance'},user:{id:crypto.getRandomValues(new Uint8Array(32)),name:'local-vault',displayName:'Rodinné finance – trezor'},pubKeyCredParams:[{type:'public-key',alg:-7},{type:'public-key',alg:-257}],authenticatorSelection:{authenticatorAttachment:'platform',residentKey:'required',userVerification:'required'},attestation:'none',timeout:60000,extensions:{prf:{eval:{first:salt}}}}});
    if(!credential)throw Error('Registrace zrušena.');
    const result=await navigator.credentials.get({publicKey:{challenge:crypto.getRandomValues(new Uint8Array(32)),allowCredentials:[{type:'public-key',id:credential.rawId}],userVerification:'required',timeout:60000,extensions:{prf:{eval:{first:salt}}}}});
-   const secret=result?.getClientExtensionResults()?.prf?.results?.first;
-   if(!secret||secret.byteLength!==32)throw Error('Zařízení nepodporuje WebAuthn PRF.');
+   const secret=readPrf(result,credential.rawId);
    const wrapping=await vault.importDataKey(secret);
    new Uint8Array(secret).fill(0);
    const wrapped=await vault.seal(wrapping,'biometric-key',raw);
@@ -54,8 +62,7 @@ export async function openVaultStore(){
   const config=await get('config'),b=config?.biometric;
   if(!b)throw Error('Biometrika není nastavena.');
   const result=await navigator.credentials.get({publicKey:{challenge:crypto.getRandomValues(new Uint8Array(32)),allowCredentials:[{type:'public-key',id:b.id}],userVerification:'required',timeout:60000,extensions:{prf:{eval:{first:b.salt}}}}});
-  const secret=result?.getClientExtensionResults()?.prf?.results?.first;
-  if(!secret||secret.byteLength!==32)throw Error('Biometrické odemknutí není dostupné.');
+  const secret=readPrf(result,b.id);
   const wrapping=await vault.importDataKey(secret);new Uint8Array(secret).fill(0);
   const raw=await vault.open(wrapping,'biometric-key',b.wrapped);
   try{const candidate=await vault.importDataKey(raw);await vault.open(candidate,'check',config.check);if(start!==epoch)throw Error('Trezor byl zamčen.');key=candidate;}finally{raw.fill(0)}
@@ -80,14 +87,24 @@ export async function openVaultStore(){
   if(start!==epoch||!key)throw Error('Trezor byl zamčen.');
   return value;
  }
+ async function encryptFile(k,recordId,file){
+  const content=await vault.seal(k,recordId+':content',await file.arrayBuffer());
+  const meta=await vault.sealJSON(k,recordId+':meta',{name:file.name||'uctenka',type:file.type,lastModified:file.lastModified||0});
+  return {content,meta,bytes:JSON.stringify({content,meta}).length};
+ }
  async function writeFile(id,file){
   if(!key||!(file instanceof Blob)||!id)throw Error('Trezor je zamčen nebo soubor není platný.');
   const start=epoch,k=key,recordId='file:'+id;
-  const data=await file.arrayBuffer();
-  const content=await vault.seal(k,recordId+':content',data);
-  const meta=await vault.sealJSON(k,recordId+':meta',{name:file.name||'uctenka',type:file.type,lastModified:file.lastModified||0});
+  const record=await encryptFile(k,recordId,file);
   if(start!==epoch||!key)throw Error('Trezor byl zamčen.');
-  await transaction('readwrite',s=>s.put({content,meta},recordId));
+  await transaction('readwrite',s=>s.put(record,recordId));
+ }
+ async function writeWithFile(id,value,fileId,file){
+  if(!key||id==='config'||!(file instanceof Blob)||!fileId)throw Error('Neplatný zápis do trezoru.');
+  const start=epoch,k=key,fileKey='file:'+fileId;
+  const [record,original]=await Promise.all([vault.sealJSON(k,id,value),encryptFile(k,fileKey,file)]);
+  if(start!==epoch||!key)throw Error('Trezor byl zamčen.');
+  await transaction('readwrite',s=>{s.put(original,fileKey);return s.put(record,id);});
  }
  async function readFile(id){
   if(!key)throw Error('Trezor je zamčen.');
@@ -103,7 +120,7 @@ export async function openVaultStore(){
   const start=epoch;
   const files=await new Promise((resolve,reject)=>{
    const tx=db.transaction('records','readonly'),req=tx.objectStore('records').openCursor(IDBKeyRange.bound('file:','file:\uffff')),items=[];
-   req.onsuccess=()=>{const c=req.result;if(!c)return;const v=c.value;items.push({id:String(c.key).slice(5),bytes:new TextEncoder().encode(JSON.stringify(v)).byteLength});c.continue()};
+   req.onsuccess=()=>{const c=req.result;if(!c)return;const v=c.value;items.push({id:String(c.key).slice(5),bytes:v.bytes??JSON.stringify(v).length});c.continue()};
    tx.oncomplete=()=>resolve(items);tx.onabort=()=>reject(tx.error);tx.onerror=()=>reject(tx.error);
   });
   if(start!==epoch||!key)throw Error('Trezor byl zamčen.');
@@ -148,5 +165,5 @@ export async function openVaultStore(){
   });
   key=restored.key;epoch++;
  }
- return {exportBackup,restoreBackup,fileUsage,enableBiometric,unlockBiometric,disableBiometric,hasBiometric:async()=>!!(await get('config'))?.biometric,writeFile,readFile,removeFile,exists:async()=>!!await get('config'),setup,unlock,lock,write,read,isUnlocked:()=>!!key,close(){lock();db.close()}};
+ return {exportBackup,restoreBackup,fileUsage,enableBiometric,unlockBiometric,disableBiometric,hasBiometric:async()=>!!(await get('config'))?.biometric,writeFile,writeWithFile,readFile,removeFile,exists:async()=>!!await get('config'),setup,unlock,lock,write,read,isUnlocked:()=>!!key,close(){lock();db.close()}};
 }

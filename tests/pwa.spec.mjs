@@ -1,0 +1,137 @@
+import {expect, test} from '@playwright/test';
+
+const password='browser-vault-password-185';
+async function openVault(page){
+ await page.locator('input[autocomplete="current-password"], input[autocomplete="new-password"]').first().fill(password);
+ const create=page.getByRole('button',{name:'Vytvořit trezor'});
+ if(await create.count()){
+  await page.getByLabel('Zopakujte heslo').fill(password);
+  await create.click();
+ }else await page.getByRole('button',{name:'Odemknout',exact:true}).click();
+ await expect(page.getByRole('button',{name:'Zamknout aplikaci'})).toBeVisible();
+}
+
+function testPdf(){
+ const stream='BT /F1 14 Tf 50 760 Td (LIDL) Tj 0 -19 Td (CELKEM 89.90) Tj ET';
+ const objects=[
+  '<< /Type /Catalog /Pages 2 0 R >>',
+  '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+  '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  '<< /Length '+stream.length+' >>\nstream\n'+stream+'\nendstream',
+ ];
+ let pdf='%PDF-1.4\n';
+ const offsets=objects.map((object,index)=>{
+  const offset=pdf.length;
+  pdf+=(index+1)+' 0 obj\n'+object+'\nendobj\n';
+  return String(offset).padStart(10,'0')+' 00000 n \n';
+ });
+ const start=pdf.length;
+ pdf+='xref\n0 6\n0000000000 65535 f \n'+offsets.join('')+
+  'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n'+start+'\n%%EOF\n';
+ return pdf;
+}
+
+test('migrates a legacy expense and reopens encrypted records offline',async({page,context})=>{
+ await page.goto('/');
+ const id='8072beef-9427-400f-a2f0-c11371c8dffe';
+ await page.evaluate(async id=>{
+  localStorage.setItem('rf1',JSON.stringify({expenses:[{id:'one',date:'2026-12-07',amount:135,
+   cat:'Potraviny',note:'Původní záznam',type:'Jednorázové'}],categories:['Potraviny'],budgets:{},plans:[],shopping:[],receipts:[{id}]}));
+  localStorage.setItem('rf-auth-v1','legacy-test-session');
+  await new Promise((resolve,reject)=>{
+   const request=indexedDB.open('rf-receipts',1);
+   request.onupgradeneeded=()=>request.result.createObjectStore('files');
+   request.onerror=()=>reject(request.error);
+   request.onsuccess=()=>{
+    const db=request.result,transaction=db.transaction('files','readwrite');
+    transaction.objectStore('files').put(new File(['legacy receipt'],'legacy.pdf',{type:'application/pdf'}),id);
+    transaction.oncomplete=()=>{db.close();resolve();};
+    transaction.onabort=()=>reject(transaction.error);
+   };
+  });
+ },id);
+ await openVault(page);
+ await page.evaluate(()=>navigator.serviceWorker.ready);
+ await expect.poll(()=>page.evaluate(()=>!!navigator.serviceWorker.controller)).toBe(true);
+ expect(await page.evaluate(()=>localStorage.getItem('rf1'))).toBeNull();
+ expect(await page.evaluate(()=>localStorage.getItem('rf-auth-v1'))).toBeNull();
+ expect(await page.evaluate(id=>window.rfVaultStore.readFile(id).then(file=>file.text()),id)).toBe('legacy receipt');
+ expect(await page.evaluate(async()=>(await indexedDB.databases()).map(x=>x.name))).not.toContain('rf-receipts');
+ await page.getByRole('button',{name:'Výdaje',exact:true}).click();
+ await expect(page.getByText('Původní záznam')).toBeVisible();
+ await context.setOffline(true);
+ await page.reload();
+ await openVault(page);
+ await page.getByRole('button',{name:'Výdaje',exact:true}).click();
+ await expect(page.getByText('Původní záznam')).toBeVisible();
+});
+
+test('accepts a shared PDF offline and opens it after unlock',async({page,context})=>{
+ const external=[];
+ context.on('request',request=>{if(!request.url().startsWith('http://127.0.0.1:8415'))external.push(request.url());});
+ await page.goto('/');
+ await openVault(page);
+ await expect.poll(()=>page.evaluate(()=>!!navigator.serviceWorker.controller)).toBe(true);
+ await context.setOffline(true);
+ await page.evaluate(pdf=>{
+  const form=document.createElement('form');
+  form.method='POST';form.enctype='multipart/form-data';form.action='./share-receipt';
+  const input=document.createElement('input');
+  input.type='file';input.name='receipt';
+  const selection=new DataTransfer();
+  selection.items.add(new File([pdf],'lidl.pdf',{type:'application/pdf'}));input.files=selection.files;
+  form.append(input);document.body.append(form);form.submit();
+ },testPdf());
+ await expect(page.getByRole('button',{name:'Odemknout',exact:true})).toBeVisible();
+ await openVault(page);
+ await expect(page.getByText('Zkontroluj údaje a položky.')).toBeVisible();
+ expect(await page.evaluate(()=>location.hash)).toBe('');
+ expect(await page.evaluate(async ()=>(await (await caches.open('rf-receipt-inbox-v1')).keys()).length)).toBe(0);
+ expect(external).toEqual([]);
+});
+
+test('runs image recognition entirely offline',async({page,context})=>{
+ await page.goto('/');
+ await openVault(page);
+ await expect.poll(()=>page.evaluate(()=>!!navigator.serviceWorker.controller)).toBe(true);
+ await context.setOffline(true);
+ await page.getByRole('button',{name:'Účtenky',exact:true}).click();
+ await page.evaluate(async()=>{
+  const canvas=document.createElement('canvas');
+  canvas.width=500;canvas.height=200;
+  const ctx=canvas.getContext('2d');
+  ctx.fillStyle='white';ctx.fillRect(0,0,500,200);ctx.fillStyle='black';ctx.font='36px sans-serif';
+  ctx.fillText('LIDL',30,50);ctx.fillText('CELKEM 89.90',30,145);
+  const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
+  void readReceipt(new File([blob],'test.png',{type:'image/png'}));
+ });
+ await expect(page.getByText('Zkontroluj údaje a položky.')).toBeVisible({timeout:25_000});
+});
+
+test('exports and restores a vault through the visible UI in two profiles',async({page,browser})=>{
+ await page.goto('/');
+ await openVault(page);
+ await page.getByRole('button',{name:'Výdaje',exact:true}).click();
+ await page.locator('input[name="amount"]').fill('199.90');
+ await page.locator('input[name="note"]').fill('Přenesený záznam');
+ await page.getByRole('button',{name:'Uložit',exact:true}).click();
+ await expect(page.getByText('Přenesený záznam')).toBeVisible();
+ const downloaded=page.waitForEvent('download');
+ await page.getByRole('button',{name:'Stáhnout šifrovanou zálohu'}).click();
+ const download=await downloaded;
+ expect(download.suggestedFilename()).toMatch(/\.rfbackup$/);
+ const profile=await browser.newContext();
+ try{
+  const fresh=await profile.newPage();
+  await fresh.goto('http://127.0.0.1:8415/');
+  await fresh.locator('input[type="file"]').setInputFiles({
+   name:download.suggestedFilename(),mimeType:'application/json',
+   buffer:await import('node:fs/promises').then(async fs=>fs.readFile(await download.path())),
+  });
+  await fresh.getByLabel('Heslo trezoru',{exact:true}).fill(password);
+  await fresh.getByRole('button',{name:'Vytvořit trezor'}).click();
+  await fresh.getByRole('button',{name:'Výdaje',exact:true}).click();
+  await expect(fresh.getByText('Přenesený záznam')).toBeVisible();
+ }finally{await profile.close();}
+});

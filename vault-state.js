@@ -3,10 +3,10 @@ const allowed=new Set(['rf1','rf-auth-v1','rf-sync-v1','rf-settings-v1','rf-rece
 export function createVaultState(store){
  let tail=Promise.resolve(),accepting=true;const failures=new Map();
  const check=id=>{if(!allowed.has(id))throw Error('Neznámý typ záznamu.');if(!accepting||!store.isUnlocked())throw Error('Trezor je zamčen.');};
- function write(id,value){
+ function write(id,value,fileId,file){
   check(id);
   const snapshot=structuredClone(value);
-  const job=tail.then(async()=>{try{await store.write(id,snapshot);failures.delete(id)}catch(e){failures.set(id,e);throw e}});
+  const job=tail.then(async()=>{try{await (file?store.writeWithFile(id,snapshot,fileId,file):store.write(id,snapshot));failures.delete(id)}catch(e){failures.set(id,e);throw e}});
   tail=job.catch(()=>{});
   return job;
  }

@@ -1,34 +1,39 @@
-name: API build validation
+name: Finance build and integration
 on:
   push:
-    paths:
-      - 'cloudflare-worker.js'
-      - 'local-vault.js'
-      - 'api-build/**'
-      - '.github/workflows/api-build.yml'
+    branches: [vault-integration]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  build:
+  validation:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
-          node-version: '22'
-      - name: Install build dependencies
-        working-directory: api-build
-        run: npm install --no-audit --no-fund
-      - name: Test local vault
-        run: node api-build/vault-test.mjs
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            api-build/package-lock.json
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm --prefix api-build ci --ignore-scripts --no-audit --no-fund
+      - run: npm audit --audit-level=moderate
+      - run: npm --prefix api-build audit --audit-level=moderate
+      - run: npm run build
+      - run: npm --prefix api-build run build
+      - run: node --check api-build/dist/worker.js
+      - run: node api-build/vault-test.mjs
       - run: node api-build/vault-state-test.mjs
-      - name: Bundle API
-        working-directory: api-build
-        run: npm run build
-      - name: Check bundled module syntax
-        run: node --input-type=module --check < api-build/dist/worker.js
-      - uses: actions/upload-artifact@v4
+      - run: npm test
+      - run: npx --no-install playwright install --with-deps chromium
+      - run: npx --no-install playwright test
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: finance-api-bundle
-          path: api-build/dist/worker.js
+          name: finance-1.8.5-validation
+          path: |
+            dist/
+            api-build/dist/worker.js
