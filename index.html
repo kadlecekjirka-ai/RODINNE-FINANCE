@@ -97,7 +97,7 @@ await bootstrapVault(async ({state,store,initial})=>{
   cover.textContent='Zamykání aplikace…';
   document.body.append(cover);
   document.body.inert=true;
-  try{await state.lock();}finally{store.close();location.reload();}
+  try{await state.lock();}catch(e){document.body.inert=false;cover.remove();locking=false;lastActivity=Date.now();alert('Trezor nelze bezpečně zamknout: '+e.message);return;}store.close();location.reload();
  };
  lockButton.onclick=lock;window.rfLock=lock;if(window.rfPendingLock){delete window.rfPendingLock;await lock();return;}
  for(const event of ['pointerdown','keydown','touchstart','input'])document.addEventListener(event,e=>{if(e.isTrusted&&!locking)lastActivity=Date.now()},{capture:true,passive:true});
