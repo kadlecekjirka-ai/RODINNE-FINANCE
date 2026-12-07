@@ -230,8 +230,22 @@ if(Number(req.headers.get('Content-Length'))>10000000)return out({error:'Too lar
 const reader=req.body.getReader(),chunks=[];let size=0;for(;;){const x=await reader.read();if(x.done)break;size+=x.value.length;if(size>10000000){await reader.cancel();return out({error:'Too large'},413)}chunks.push(x.value)}
 const bytes=new Uint8Array(size);let offset=0;for(const c of chunks){bytes.set(c,offset);offset+=c.length}
 if(!row.file_hash||hex(await crypto.subtle.digest('SHA-256',bytes))!==row.file_hash)return out({error:'Hash mismatch'},400);
-let used=0,cursor;do{const page=await env.RECEIPTS.list({prefix:u.household_id+'/',cursor});for(const obj of page.objects)if(obj.key!==key)used+=obj.size;cursor=page.truncated?page.cursor:undefined;}while(cursor);if(used+size>5000000000)return out({error:'Storage limit'},413);
-await env.RECEIPTS.put(key,bytes,{httpMetadata:{contentType:type}});await db.prepare("UPDATE receipts SET storage_key=? WHERE household_id=? AND id=?").bind(key,u.household_id,id).run();return out({stored:true});
+const reservation=random();
+const acquired=await db.prepare("INSERT INTO receipt_upload_reservations(household_id,id,bytes,created_at) SELECT ?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM receipt_upload_reservations WHERE household_id=?) RETURNING id").bind(u.household_id,reservation,size,Date.now(),u.household_id).first();
+if(!acquired)return out({error:'Upload busy; retry later'},409);
+let uncertain=false;
+try{
+let used=0,cursor;do{const page=await env.RECEIPTS.list({prefix:u.household_id+'/',cursor});for(const obj of page.objects)if(obj.key!==key)used+=obj.size;cursor=page.truncated?page.cursor:undefined;}while(cursor);
+if(used+size>5000000000)return out({error:'Storage limit'},413);
+const current=await db.prepare("SELECT file_hash FROM receipts WHERE household_id=? AND id=? AND deleted=0").bind(u.household_id,id).first();
+if(!current||current.file_hash!==row.file_hash)return out({error:'Receipt changed'},409);
+uncertain=true;
+await env.RECEIPTS.put(key,bytes,{httpMetadata:{contentType:type}});
+await db.prepare("UPDATE receipts SET storage_key=? WHERE household_id=? AND id=? AND deleted=0 AND file_hash=?").bind(key,u.household_id,id,row.file_hash).run();
+uncertain=false;
+return out({stored:true});
+}finally{if(!uncertain)await db.prepare("DELETE FROM receipt_upload_reservations WHERE household_id=? AND id=?").bind(u.household_id,reservation).run();}
+
 }
 
 if(path==='/sync/import-seen'&&['GET','POST'].includes(req.method)){
