@@ -175,6 +175,8 @@ test('keeps biometric settings out of the header',async({page})=>{
  await expect(page.getByRole('button',{name:'Zapnout otisk prstu'})).toBeVisible();
  await fingerprint.click();
  await expect(page.getByRole('button',{name:'Zapnout otisk prstu'})).toBeHidden();
+ await expect(page.getByRole('button',{name:'Zamknout aplikaci'})).toBeHidden();
+ await page.getByText('Nastavení trezoru',{exact:true}).click();
  await expect(page.getByRole('button',{name:'Zamknout aplikaci'})).toBeVisible();
  await expect(page.getByRole('button',{name:'Stáhnout šifrovanou zálohu'})).toBeVisible();
  await page.getByRole('button',{name:'Přehled',exact:true}).click();
@@ -687,25 +689,32 @@ test('signs in two mobile profiles and keeps vault sessions and lock settings de
    await expect(page.getByText(/^Krok 1 ze 2/)).toBeVisible();
    await openVault(page);
    await expect(page.getByRole('heading',{name:'Krok 2 ze 2 – Přihlášení domácnosti'})).toBeVisible();
-   await page.getByLabel('Uživatelské jméno nebo e-mail',{exact:true}).fill(identity.login);
+   await page.getByLabel('Uživatel nebo e-mail',{exact:true}).fill(identity.login);
    await page.locator('#rfAccountPanel form').first().getByLabel('Heslo',{exact:true}).fill('test-cloud-password');
    await page.getByRole('button',{name:'Přihlásit',exact:true}).click();
    await expect.poll(()=>page.evaluate(()=>window.rfVaultState.read('rf-auth-v1'))).toBe(identity.token);
    const banner=page.getByRole('banner');
    await expect(banner.getByRole('button',{name:identity.login,exact:true})).toBeVisible();
-   await expect(banner.getByText('Cloud dostupný',{exact:true})).toBeVisible();
+   await expect(banner.locator('.rf-cloud')).toHaveAttribute('title','Cloud dostupný');
    await expect(banner).not.toContainText('private@example.com');
    await banner.getByRole('button',{name:identity.login,exact:true}).click();
    await expect(page.getByRole('button',{name:'Zamknout trezor',exact:true})).toBeVisible();
    await expect(page.getByRole('button',{name:'Odhlásit',exact:true})).toBeVisible();
    await page.getByRole('button',{name:'Nastavení účtu',exact:true}).click();
-   await expect(page.getByLabel('Nick',{exact:true})).toHaveValue(identity.login);
+   await expect(page.locator('[data-username]').getByLabel('Uživatel',{exact:true})).toHaveValue(identity.login);
+   await expect(page.getByText('Přihlášení ověřeno',{exact:true})).toHaveCount(0);
+   await expect(page.locator('[data-change]').getByLabel('Současné heslo',{exact:true})).toBeHidden();
+   await page.getByText('Změna hesla',{exact:true}).click();
+   await expect(page.locator('[data-change]').getByLabel('Současné heslo',{exact:true})).toBeVisible();
+   await page.getByText('Změna hesla',{exact:true}).click();
+   await expect(page.locator('[data-change]').getByLabel('Současné heslo',{exact:true})).toBeHidden();
    await context.setOffline(true);
-   await expect(banner.getByText('Cloud nedostupný',{exact:true})).toBeVisible();
+   await expect(banner.locator('.rf-cloud')).toHaveAttribute('title','Cloud nedostupný');
    await expect(banner.getByRole('button',{name:identity.login,exact:true})).toBeVisible();
    await context.setOffline(false);
    await page.getByRole('button',{name:'Nastavení',exact:true}).click();
    await page.getByText('Účet, synchronizace a úložiště',{exact:true}).click();
+   await page.getByText('Nastavení trezoru',{exact:true}).click();
    const lock=page.getByLabel('Automatické zamykání');
    await expect(lock).toHaveValue('15');
    if(index===0)await lock.selectOption('60');
@@ -715,6 +724,7 @@ test('signs in two mobile profiles and keeps vault sessions and lock settings de
    expect(await page.evaluate(()=>window.rfAuthToken())).toBe(identity.token);
    await page.getByRole('button',{name:'Nastavení',exact:true}).click();
    await page.getByText('Účet, synchronizace a úložiště',{exact:true}).click();
+   await page.getByText('Nastavení trezoru',{exact:true}).click();
    await expect(lock).toHaveValue(index===0?'60':'15');
   }
  }finally{await Promise.all(contexts.map(context=>context.close()));}
