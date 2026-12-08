@@ -18,7 +18,7 @@ function copy(source, target=source) {
 for (const file of [
  'index.html', 'manifest.json', 'icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'pdf-import.js', 'receipts.js', 'account.js',
  'expense-sync.js', 'settings-sync.js', 'receipt-sync.js', 'local-vault.js', 'vault-store.js',
- 'vault-state.js', 'vault-screen.js', 'vault-bootstrap.js', 'vault-backup.js', 'shared-receipt.js', 'legacy-vault.js', 'household-sync.js', 'expense-drilldown.js', 'vehicle-expenses.js',
+ 'vault-state.js', 'vault-screen.js', 'vault-bootstrap.js', 'vault-backup.js', 'shared-receipt.js', 'legacy-vault.js', 'household-sync.js', 'expense-drilldown.js', 'vehicle-expenses.js', 'statement-months.js', 'statement-sync.js',
 ]) copy(file);
 for (const file of ['pdf.min.mjs', 'pdf.worker.min.mjs']) {
  copy('node_modules/pdfjs-dist/build/'+file, 'vendor/pdf/'+file);

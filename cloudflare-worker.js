@@ -1,3 +1,4 @@
+import {isStatementMonth} from './statement-months.js';
 import {automobileCategory,vehicleFields,validVehicleFields} from './vehicle-expenses.js';
 import {generateRegistrationOptions,verifyRegistrationResponse,generateAuthenticationOptions,verifyAuthenticationResponse} from './api-build/node_modules/@simplewebauthn/server/esm/index.js';
 const enc=new TextEncoder();
@@ -278,6 +279,24 @@ return out({stored:true});
 
 }
 
+if(path==='/sync/statement-months'&&['GET','POST'].includes(req.method)){
+ if(req.method==='POST'){
+  const months=JSON.parse(await readText(req,2048));
+  if(!Array.isArray(months)||months.length>100||months.some(month=>!isStatementMonth(month)))return out({error:'Invalid statement month'},400);
+  if(months.length)await db.batch([...new Set(months)].map(month=>db.prepare(
+   "INSERT INTO import_rules(household_id,id,data,version,deleted) VALUES(?,?,?,1,0) ON CONFLICT(household_id,id) DO NOTHING"
+  ).bind(u.household_id,'statement:'+month+':'+u.id,'{}')));
+  return out({ok:true});
+ }
+ const [members,rows]=await Promise.all([
+  db.prepare("SELECT u.id,u.name FROM users u JOIN members m ON m.user_id=u.id WHERE m.household_id=? AND u.active=1 ORDER BY m.role,u.id").bind(u.household_id).all(),
+  db.prepare("SELECT substr(id,11,7) AS month, substr(id,19) AS member FROM import_rules WHERE household_id=? AND id LIKE 'statement:%' ORDER BY id").bind(u.household_id).all(),
+ ]);
+ const months={};
+ const active=new Set(members.results.map(member=>member.id));
+ for(const row of rows.results)if(isStatementMonth(row.month)&&active.has(row.member))(months[row.month]??=[]).push(row.member);
+ return out({household:u.household_id,user:u.id,members:members.results,months});
+}
 if(path==='/sync/import-seen'&&['GET','POST'].includes(req.method)){
 if(req.method==='GET'){const rows=await db.prepare("SELECT id FROM import_rules WHERE household_id=? AND id LIKE 'seen:%' AND id>? ORDER BY id LIMIT 1000").bind(u.household_id,new URL(req.url).searchParams.get('after')||'').all();return out(rows.results.map(r=>r.id));}
 const raw=await readText(req,80000);

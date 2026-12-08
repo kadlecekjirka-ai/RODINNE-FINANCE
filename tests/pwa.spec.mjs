@@ -212,7 +212,7 @@ test('routes a shared Raiffeisenbank PDF into the verified bank import',async({p
  await page.goto('/');
  await openVault(page);
  await expect.poll(()=>page.evaluate(()=>!!navigator.serviceWorker.controller)).toBe(true);
- const pdf=testPdf(['Raiffeisenbank','01.12.2026 Platba kartou -89.90 CZK',
+ const pdf=testPdf(['Raiffeisenbank','Od 01.11.2026 do 30.11.2026','01.12.2026 Platba kartou -89.90 CZK',
   '1234567890 SHELL',String.raw`V\375daje celkem: 89.90`]);
  await sharePdf(page,pdf,'vypis-rb.pdf');
  await expect(page.getByRole('button',{name:'Odemknout',exact:true})).toBeVisible();
@@ -225,16 +225,19 @@ test('routes a shared Raiffeisenbank PDF into the verified bank import',async({p
  await page.evaluate(()=>{
   window.rfImportSeen=async()=>{};
   window.rfLoadRules=async()=>{};
+  window.statementIdentity=async()=>({household:'home',user:'one',members:[{id:'one',name:'Jiří'},{id:'two',name:'Partnerka'}],months:{}});
  });
  page.on('dialog',dialog=>dialog.dismiss());
  await page.getByRole('button',{name:'Načíst sdílený výpis'}).click();
  await expect(page.getByRole('heading',{name:'Kontrola importu'})).toBeVisible();
  await expect(page.getByText('Nové transakce: 1')).toBeVisible();
+ await expect(page.getByLabel('Období výpisu')).toHaveValue('2026-11');
  await expect(page.getByLabel('Kategorie transakce')).toHaveValue('Automobily');
  await expect(page.getByRole('combobox',{name:'Podkategorie automobilů',exact:true})).toHaveValue('Pohonné hmoty');
  await page.getByRole('combobox',{name:'Vozidlo',exact:true}).selectOption('Ford Transit Custom');
  await page.getByRole('button',{name:'Uložit vybrané'}).click();
  const saved=await page.evaluate(()=>window.rfVaultState.read('rf1'));
+ expect(saved.pendingStatementMonths).toEqual([{month:'2026-11',user:'one',household:'home'}]);
  expect(saved.expenses[0]).toMatchObject({cat:'Automobily',subcategory:'Pohonné hmoty',vehicle:'Ford Transit Custom',type:'Pravidelné variabilní'});
 
  await expect(page.getByRole('button',{name:'Načíst sdílený výpis'})).toBeHidden();
@@ -422,7 +425,7 @@ test('opens category and subcategory details, sorts, shows a receipt and returns
  await expect(panel.locator('#expenseBreakdownTotal')).toHaveText(/275,00.*2 transakcí/);
  await panel.getByRole('button',{name:'Zpět na transakce'}).click();
  await expect(panel.locator('#breakdownSort')).toHaveValue('largest');
- await expect(page.locator('.hero input[type="date"]')).toHaveValue('2026-12-07');
+ await expect(page.getByLabel('Měsíc',{exact:true})).toHaveValue('2026-12');
  await expect(panel.getByText(/Jiné období|Rohlíky/)).toHaveCount(0);
 });
 
@@ -443,4 +446,41 @@ test('opens a flat category from the list on a touch-sized phone',async({browser
   await expect(panel.locator('#expenseBreakdownTotal')).toHaveText(/42,00.*1 transakcí/);
   await expect(panel.getByRole('button',{name:/Pečivo/})).toBeVisible();
  }finally{await context.close();}
+});
+
+test('opens the latest shared statement month and preserves a manual choice during sync',async({page,context})=>{
+ const origin='http://127.0.0.1:8415';
+ const headers={'Access-Control-Allow-Origin':'http://127.0.0.1:8415','Access-Control-Allow-Headers':'authorization,content-type','Access-Control-Allow-Methods':'GET,POST,OPTIONS'};
+ const members=[{id:'one',name:'Jiří'},{id:'two',name:'Partnerka'}];
+ const months={'2026-11':['one','two'],'2026-12':['one']};
+ await context.route('**/api-config.js',route=>route.fulfill({
+  contentType:'application/javascript',body:'window.rfApiOrigin='+JSON.stringify(origin),
+ }));
+ await context.route(url=>url.origin===origin&&['/me','/sync/statement-months'].includes(url.pathname),async route=>{
+  if(route.request().method()==='OPTIONS')return route.fulfill({status:204,headers});
+  const path=new URL(route.request().url()).pathname;
+  if(path==='/me')return route.fulfill({headers,json:{id:'one',name:'Jiří',household_id:'home'}});
+  if(path==='/sync/statement-months')return route.fulfill({headers,json:{household:'home',user:'one',members,months}});
+  return route.fulfill({status:404,headers});
+ });
+ await page.goto('/');
+ await openVault(page);
+ await page.evaluate(async()=>{
+  await window.rfVaultState.write('rf-auth-v1','test-statement-session');
+ });
+ await page.reload();
+ await openVault(page);
+ const month=page.getByLabel('Měsíc',{exact:true});
+ await expect(month).toHaveValue('2026-11');
+ await expect(page.locator('#statementStatus')).toHaveText('Jiří · importováno / Partnerka · importováno');
+ await month.fill('2026-12');
+ await month.dispatchEvent('change');
+ await expect(page.locator('#statementStatus')).toContainText('Partnerka · čeká na výpis');
+ months['2027-01']=['one','two'];
+ await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await expect.poll(()=>page.evaluate(async()=>(await window.rfVaultState.read('rf1')).statementMonths.months['2027-01'])).toEqual(['one','two']);
+ await expect(month).toHaveValue('2026-12');
+ await page.reload();
+ await openVault(page);
+ await expect(month).toHaveValue('2027-01');
 });

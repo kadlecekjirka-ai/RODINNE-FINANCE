@@ -195,3 +195,33 @@ test('first household transfer resumes after an acknowledged write is lost, then
  await assert.rejects(transfer(source,{...empty,expenses:[{...second,amount:99}]},async()=>null),/liší od cloudového/);
  assert.equal(calls.slice(beforeConflict).some(call=>call.write),false);
 });
+
+test('statement confirmations are idempotent and scoped to the signed-in member and household',async()=>{
+ const {env,request,payload,login}=fixture();
+ assert.equal((await request('/setup',{body:{...payload,setup:env.SETUP_SECRET}})).status,201);
+ const owner=await login(payload);
+ const account=await env.DB.prepare('SELECT password_hash,password_salt FROM users WHERE email=?').bind(payload.email).first();
+ const {household_id:household}=await (await request('/me',{token:owner})).json();
+ for(const [id,home] of [['partner',household],['outside','other']]){
+  await env.DB.prepare('INSERT INTO users(id,email,name,password_hash,password_salt) VALUES(?,?,?,?,?)')
+   .bind(id,id+'@example.com',id,account.password_hash,account.password_salt).run();
+  await env.DB.prepare('INSERT INTO members(household_id,user_id,role) VALUES(?,?,?)').bind(home,id,'member').run();
+ }
+ const partner=await login({...payload,email:'partner@example.com'});
+ const outside=await login({...payload,email:'outside@example.com'});
+ const path='/sync/statement-months';
+ assert.equal((await request(path)).status,401);
+ assert.equal((await request(path,{token:owner,body:{user:'partner',month:'2026-11'}})).status,400);
+ assert.equal((await request(path,{token:owner,body:['2026-13']})).status,400);
+ const november=['2026-11'];
+ assert.equal((await request(path,{token:owner,body:[...november,...november,'2026-12']})).status,200);
+ assert.equal((await request(path,{token:owner,body:november})).status,200);
+ const before=await (await request(path,{token:partner})).json();
+ assert.equal(before.months['2026-11'].length,1);
+ assert.equal((await request(path,{token:partner,body:november})).status,200);
+ const after=await (await request(path,{token:owner})).json();
+ assert.deepEqual(new Set(after.months['2026-11']),new Set(after.members.map(member=>member.id)));
+ assert.equal(after.months['2026-12'].length,1);
+ assert.deepEqual((await (await request(path,{token:outside})).json()).months,{});
+ assert.deepEqual(await (await request('/sync/import-seen',{token:owner})).json(),[]);
+});
