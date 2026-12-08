@@ -7,7 +7,7 @@ export async function requestVaultUnlock(store){
   const form=document.createElement('form');
   form.style.cssText='width:100%;max-width:380px;display:grid;gap:14px;padding:24px;background:white;border-radius:16px;box-sizing:border-box';
   const title=document.createElement('h1');title.textContent='Rodinné finance';
-  const info=document.createElement('p');info.textContent=exists?'Odemkněte aplikaci.':'Vytvořte heslo pro tento telefon. Budete ho potřebovat také k obnově místní zálohy.';
+  const info=document.createElement('p');info.textContent=exists?'Odemkněte aplikaci.':'Krok 1 ze 2 – Vytvořte heslo trezoru pro tento telefon. Budete ho potřebovat také k obnově místní zálohy.';
   const label=document.createElement('label');label.textContent='Heslo trezoru';
   const password=document.createElement('input');password.type='password';password.required=true;password.minLength=12;password.autocomplete=exists?'current-password':'new-password';label.append(password);
   const confirmLabel=document.createElement('label');confirmLabel.textContent='Zopakujte heslo';

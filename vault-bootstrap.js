@@ -8,10 +8,11 @@ export async function bootstrapVault(startApplication){
  let store;
  try{
   store=await openVaultStore();
+  const firstVault=!(await store.exists());
   await requestVaultUnlock(store);
   const state=createVaultState(store);
   const initial=await migrateLegacyVault(state,store,await state.read('rf1'));
-  await startApplication({state,store,initial});
+  await startApplication({state,store,initial,firstVault});
  }catch(error){
   store?.close();
   document.body.replaceChildren();
