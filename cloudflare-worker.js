@@ -29,6 +29,26 @@ async function readBody(req,limit){
 }
 const decoder=new TextDecoder('utf-8',{fatal:true});
 const readText=async(req,limit)=>decoder.decode(await readBody(req,limit));
+const SESSION_DURATION = 30 * 86400000;
+const SESSION_RENEW_WINDOW = 7 * 86400000;
+const loginName = value => String(value??'').trim().toLowerCase();
+const validNick = value => /^[a-z0-9][a-z0-9._-]{2,31}$/.test(value);
+const privateEmail = email => email?.endsWith('@accounts.invalid');
+const validEmail = email => email.length<=254&&!privateEmail(email)&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+async function usernameTable(db){
+ await db.prepare('CREATE TABLE IF NOT EXISTS account_usernames(user_id TEXT PRIMARY KEY, username TEXT NOT NULL COLLATE NOCASE UNIQUE)').run();
+}
+async function accountByLogin(db,login){
+ if(login.includes('@'))return db.prepare('SELECT * FROM users WHERE email=? AND active=1').bind(login).first();
+ await usernameTable(db);
+ return db.prepare('SELECT u.* FROM users u JOIN account_usernames n ON n.user_id=u.id WHERE n.username=? AND u.active=1').bind(login).first();
+}
+async function setUsername(db,id,username){
+ const result=await db.prepare(
+  'INSERT INTO account_usernames(user_id,username) SELECT ?,? WHERE NOT EXISTS (SELECT 1 FROM account_usernames WHERE username=? AND user_id<>?) ON CONFLICT(user_id) DO UPDATE SET username=excluded.username RETURNING username'
+ ).bind(id,username,username,id).first();
+ return result?.username;
+}
 export default {async fetch(req,env){
 const origin=env.APP_ORIGIN || 'https://rodinne-finance.kadlecekjirka.workers.dev';
 const headers={'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Headers':'Content-Type, Authorization','Access-Control-Allow-Methods':'GET, POST, OPTIONS','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
@@ -38,7 +58,7 @@ const caller=req.headers.get('Origin');
 if(caller&&caller!==origin)return out({error:'Origin not allowed'},403);
 if(req.method==='OPTIONS')return new Response(null,{status:204,headers});
 if(!env.AUTH_SECRET||env.AUTH_SECRET.length<32)return out({error:'Configuration'},503);
-if(path==='/'&&req.method==='GET')return out({version:'1.8.5',vehicleExpenses:true,statementMonths:true});
+if(path==='/'&&req.method==='GET')return out({version:'1.8.5',vehicleExpenses:true,statementMonths:true,accountUsernames:true});
 const db=env.DB;
 try{
 if(path==='/admin-recovery'&&req.method==='POST'){
@@ -57,33 +77,38 @@ return out({reset:true});
 
 if(req.method==='POST'&&['/setup','/login'].includes(path)){
 const raw=await readText(req,8192);
-const b=JSON.parse(raw);const email=String(b.email||'').trim().toLowerCase(),p=String(b.password||'');
-if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.length>254||p.length<12||p.length>256)return out({error:'Invalid credentials'},400);
+const b=JSON.parse(raw),email=loginName(b.email),username=loginName(b.username),login=loginName(b.login??(email||username)),p=String(b.password||'');
+if(p.length<12||p.length>256)return out({error:'Invalid credentials'},400);
 if(path==='/setup'){
+if((email&&!validEmail(email))||(username&&!validNick(username))||(!email&&!username))return out({error:'Invalid credentials'},400);
 if(!env.SETUP_SECRET||env.SETUP_SECRET.length<32||!equal(await digest(String(b.setup||'')),await digest(env.SETUP_SECRET)))return out({error:'Unauthorized'},401);
 const id=crypto.randomUUID(),salt=random(),hash=await password(p,salt);
-await db.batch([db.prepare("INSERT INTO households(id,name) VALUES('family','Rodinne finance')"),db.prepare('INSERT INTO users(id,email,name,password_hash,password_salt) VALUES(?,?,?,?,?)').bind(id,email,String(b.name||'Administrator').slice(0,100),hash,salt),db.prepare("INSERT INTO members(household_id,user_id,role) VALUES('family',?,'admin')").bind(id)]);
+if(username)await usernameTable(db);
+await db.batch([db.prepare("INSERT INTO households(id,name) VALUES('family','Rodinne finance')"),db.prepare('INSERT INTO users(id,email,name,password_hash,password_salt) VALUES(?,?,?,?,?)').bind(id,email||id+'@accounts.invalid',String(b.name||'Administrator').slice(0,100),hash,salt),db.prepare("INSERT INTO members(household_id,user_id,role) VALUES('family',?,'admin')").bind(id),
+ ...(username?[db.prepare('INSERT INTO account_usernames(user_id,username) VALUES(?,?)').bind(id,username)]:[])]);
 return out({created:true},201);
 }
-const now=Date.now(),key=await digest('login:'+email);
+if(!validEmail(login)&&!validNick(login))return out({error:'Invalid credentials'},400);
+const u=await accountByLogin(db,login);
+const now=Date.now(),key=await digest('login:'+(u?.email||login));
 const attempt=await db.prepare("INSERT INTO auth_attempts(identifier,attempts,window_start,blocked_until) VALUES(?,1,?,0) ON CONFLICT(identifier) DO UPDATE SET attempts=CASE WHEN window_start<? THEN 1 ELSE attempts+1 END,window_start=CASE WHEN window_start<? THEN excluded.window_start ELSE window_start END RETURNING attempts").bind(key,now,now-900000,now-900000).first();
 if(attempt.attempts>5)return out({error:'Try later'},429);
-const u=await db.prepare('SELECT * FROM users WHERE email=? AND active=1').bind(email).first();
 const hash=await password(p,u?.password_salt||'dummy-salt');
 if(!u||!equal(hash,u.password_hash))return out({error:'Invalid credentials'},401);
 await db.prepare('DELETE FROM auth_attempts WHERE identifier=?').bind(key).run();
-const token=random();await db.prepare('INSERT INTO sessions(id,user_id,token_hash,expires_at) VALUES(?,?,?,?)').bind(crypto.randomUUID(),u.id,await digest(env.AUTH_SECRET+token),now+2592000000).run();
+const token=random();await db.prepare('INSERT INTO sessions(id,user_id,token_hash,expires_at) VALUES(?,?,?,?)').bind(crypto.randomUUID(),u.id,await digest(env.AUTH_SECRET+token),now+SESSION_DURATION).run();
 return out({token});
 }
 if(path==='/recovery/use'&&req.method==='POST'){
 const raw=await readText(req,8192);
-const b=JSON.parse(raw),email=String(b.email||'').trim().toLowerCase(),code=String(b.code||'').trim().toLowerCase(),p=b.newPassword;
-if(email.length>254||!/^[a-f0-9]{64}$/.test(code)||typeof p!=='string'||p.length<12||p.length>256)return out({error:'Invalid request'},400);
-const now=Date.now(),key=await digest('recovery:'+email);
+const b=JSON.parse(raw),login=loginName(b.login??b.email),code=String(b.code||'').trim().toLowerCase(),p=b.newPassword;
+if((!validEmail(login)&&!validNick(login))||!/^[a-f0-9]{64}$/.test(code)||typeof p!=='string'||p.length<12||p.length>256)return out({error:'Invalid request'},400);
+const account=await accountByLogin(db,login);
+const now=Date.now(),key=await digest('recovery:'+(account?.email||login));
 const attempt=await db.prepare("INSERT INTO auth_attempts(identifier,attempts,window_start,blocked_until) VALUES(?,1,?,0) ON CONFLICT(identifier) DO UPDATE SET attempts=CASE WHEN window_start<? THEN 1 ELSE attempts+1 END,window_start=CASE WHEN window_start<? THEN excluded.window_start ELSE window_start END RETURNING attempts").bind(key,now,now-900000,now-900000).first();
 if(attempt.attempts>5)return out({error:'Try later'},429);
 await db.prepare('CREATE TABLE IF NOT EXISTS recovery_codes(user_id TEXT NOT NULL,code_hash TEXT NOT NULL,PRIMARY KEY(user_id,code_hash))').run();
-const admin=await db.prepare("SELECT users.id FROM users JOIN members ON members.user_id=users.id WHERE users.email=? AND users.active=1 AND members.role='admin'").bind(email).first();
+const admin=await db.prepare("SELECT users.id FROM users JOIN members ON members.user_id=users.id WHERE users.id=? AND users.active=1 AND members.role='admin'").bind(account?.id||'').first();
 if(!admin)return out({error:'Invalid credentials'},401);
 const h=await digest(env.AUTH_SECRET+':recovery:'+code),salt=random(),next=await password(p,salt);
 const result=await db.batch([db.prepare('UPDATE users SET password_hash=?,password_salt=? WHERE id=? AND EXISTS(SELECT 1 FROM recovery_codes WHERE user_id=? AND code_hash=?)').bind(next,salt,admin.id,admin.id,h),db.prepare('DELETE FROM sessions WHERE user_id=? AND EXISTS(SELECT 1 FROM users WHERE id=? AND password_hash=?)').bind(admin.id,admin.id,next),db.prepare('DELETE FROM recovery_codes WHERE user_id=? AND code_hash=? AND EXISTS(SELECT 1 FROM users WHERE id=? AND password_hash=?)').bind(admin.id,h,admin.id,next)]);
@@ -92,12 +117,12 @@ await db.prepare('DELETE FROM auth_attempts WHERE identifier=?').bind(key).run()
 }
 if(path==='/passkeys/login/options'&&req.method==='POST'){
 const raw=await readText(req,2048);
-const b=JSON.parse(raw),email=String(b.email||'').trim().toLowerCase();
-if(email.length>254||!email.includes('@'))return out({error:'Invalid request'},400);
-const now=Date.now(),key=await digest('passkey-login:'+email);
+const b=JSON.parse(raw),login=loginName(b.login??b.email);
+if(!validEmail(login)&&!validNick(login))return out({error:'Invalid request'},400);
+const account=await accountByLogin(db,login);
+const now=Date.now(),key=await digest('passkey-login:'+(account?.email||login));
 const attempt=await db.prepare("INSERT INTO auth_attempts(identifier,attempts,window_start,blocked_until) VALUES(?,1,?,0) ON CONFLICT(identifier) DO UPDATE SET attempts=CASE WHEN window_start<? THEN 1 ELSE attempts+1 END,window_start=CASE WHEN window_start<? THEN excluded.window_start ELSE window_start END RETURNING attempts").bind(key,now,now-900000,now-900000).first();
 if(attempt.attempts>10)return out({error:'Try later'},429);
-const account=await db.prepare('SELECT id FROM users WHERE email=? AND active=1').bind(email).first();
 if(!account)return out({error:'Passkey unavailable'},401);
 const rows=(await db.prepare('SELECT credential_id FROM passkeys WHERE user_id=?').bind(account.id).all()).results;
 if(!rows.length)return out({error:'Passkey unavailable'},401);
@@ -116,16 +141,45 @@ if(!c)return out({error:'Invalid credential'},401);
 const result=await verifyAuthenticationResponse({response:b.response,expectedChallenge:ch.challenge,expectedOrigin:origin,expectedRPID:new URL(origin).hostname,requireUserVerification:true,credential:{id:c.credential_id,publicKey:Uint8Array.from(atob(c.public_key),x=>x.charCodeAt(0)),counter:c.counter,transports:JSON.parse(c.transports)}});
 if(!result.verified)return out({error:'Verification failed'},401);
 const now=Date.now(),token=random(),sessionId=crypto.randomUUID();
-const updates=await db.batch([db.prepare('UPDATE passkeys SET counter=?,last_used_at=? WHERE credential_id=? AND user_id=? AND counter=?').bind(result.authenticationInfo.newCounter,now,c.credential_id,c.user_id,c.counter),db.prepare('INSERT INTO sessions(id,user_id,token_hash,expires_at) SELECT ?,?,?,? WHERE changes()=1 AND EXISTS(SELECT 1 FROM users WHERE id=? AND active=1)').bind(sessionId,c.user_id,await digest(env.AUTH_SECRET+token),now+2592000000,c.user_id)]);
+const updates=await db.batch([db.prepare('UPDATE passkeys SET counter=?,last_used_at=? WHERE credential_id=? AND user_id=? AND counter=?').bind(result.authenticationInfo.newCounter,now,c.credential_id,c.user_id,c.counter),db.prepare('INSERT INTO sessions(id,user_id,token_hash,expires_at) SELECT ?,?,?,? WHERE changes()=1 AND EXISTS(SELECT 1 FROM users WHERE id=? AND active=1)').bind(sessionId,c.user_id,await digest(env.AUTH_SECRET+token),now+SESSION_DURATION,c.user_id)]);
 if(!updates[1].meta.changes)return out({error:'Credential changed'},409);
 return out({token});
 }
 const token=(req.headers.get('Authorization')||'').replace(/^Bearer /,'');
 if(!/^[a-f0-9]{64}$/.test(token))return out({error:'Unauthorized'},401);
 const hash=await digest(env.AUTH_SECRET+token);
-const u=await db.prepare('SELECT u.id,u.email,u.name,m.role,m.household_id FROM sessions s JOIN users u ON u.id=s.user_id JOIN members m ON m.user_id=u.id WHERE s.token_hash=? AND s.expires_at>? AND u.active=1').bind(hash,Date.now()).first();
+const u=await db.prepare('SELECT u.id,u.email,u.name,m.role,m.household_id,s.id AS session_id,s.expires_at FROM sessions s JOIN users u ON u.id=s.user_id JOIN members m ON m.user_id=u.id WHERE s.token_hash=? AND s.expires_at>? AND u.active=1').bind(hash,Date.now()).first();
 if(!u)return out({error:'Unauthorized'},401);
-if(path==='/me'&&req.method==='GET')return out(u);
+if(path==='/me'&&req.method==='GET'){
+ await usernameTable(db);
+ const nick=await db.prepare('SELECT username FROM account_usernames WHERE user_id=?').bind(u.id).first();
+ const {session_id,...profile}=u;
+ return out({...profile,email:privateEmail(u.email)?null:u.email,username:nick?.username||null});
+}
+if(path==='/profile/username'&&req.method==='POST'){
+ const body=JSON.parse(await readText(req,2048)),username=loginName(body.username);
+ if(!validNick(username)||typeof body.password!=='string'||body.password.length>256)return out({error:'Invalid username'},400);
+ const now=Date.now(),key=await digest('username:'+u.id);
+ const attempt=await db.prepare("INSERT INTO auth_attempts(identifier,attempts,window_start,blocked_until) VALUES(?,1,?,0) ON CONFLICT(identifier) DO UPDATE SET attempts=CASE WHEN window_start<? THEN 1 ELSE attempts+1 END,window_start=CASE WHEN window_start<? THEN excluded.window_start ELSE window_start END RETURNING attempts").bind(key,now,now-900000,now-900000).first();
+ if(attempt.attempts>5)return out({error:'Try later'},429);
+ const account=await db.prepare('SELECT password_hash,password_salt FROM users WHERE id=? AND active=1').bind(u.id).first();
+ if(!account||!equal(await password(body.password,account.password_salt),account.password_hash))return out({error:'Invalid credentials'},401);
+ await usernameTable(db);
+ const nick=await setUsername(db,u.id,username);
+ if(!nick)return out({error:'Username already in use'},409);
+ await db.prepare('DELETE FROM auth_attempts WHERE identifier=?').bind(key).run();
+ return out({username:nick});
+}
+if(path==='/sessions/rotate'&&req.method==='POST'){
+ const body=JSON.parse(await readText(req,1024)),next=body.nextToken,now=Date.now();
+ if(typeof next!=='string'||!/^[a-f0-9]{64}$/.test(next)||next===token)return out({error:'Invalid session token'},400);
+ if(u.expires_at>now+SESSION_RENEW_WINDOW)return out({error:'Renewal is not due'},409);
+ const expires=now+SESSION_DURATION;
+ const nextHash=await digest(env.AUTH_SECRET+next);
+ const row=await db.prepare('UPDATE sessions SET token_hash=?,expires_at=? WHERE id=? AND token_hash=? AND expires_at>? AND NOT EXISTS (SELECT 1 FROM sessions WHERE token_hash=?) RETURNING expires_at')
+  .bind(nextHash,expires,u.session_id,hash,now,nextHash).first();
+ return row?out(row):out({error:'Unauthorized'},401);
+}
 if(path==='/passkeys'&&req.method==='GET'){
 return out((await db.prepare('SELECT credential_id,label,created_at,last_used_at FROM passkeys WHERE user_id=? ORDER BY created_at DESC').bind(u.id).all()).results);
 }
@@ -152,7 +206,7 @@ const account=await db.prepare('SELECT password_hash,password_salt FROM users WH
 if(!account||!equal(await password(b.password,account.password_salt),account.password_hash))return out({error:'Invalid credentials'},401);
 const rows=(await db.prepare('SELECT credential_id FROM passkeys WHERE user_id=?').bind(u.id).all()).results;
 if(rows.length>=10)return out({error:'Key limit'},409);
-const options=await generateRegistrationOptions({rpName:'Rodinné finance',rpID:new URL(origin).hostname,userName:u.email,userID:enc.encode(u.id),attestationType:'none',excludeCredentials:rows.map(r=>({id:r.credential_id})),authenticatorSelection:{residentKey:'required',userVerification:'required'}});
+const options=await generateRegistrationOptions({rpName:'Rodinné finance',rpID:new URL(origin).hostname,userName:privateEmail(u.email)?u.name:u.email,userID:enc.encode(u.id),attestationType:'none',excludeCredentials:rows.map(r=>({id:r.credential_id})),authenticatorSelection:{residentKey:'required',userVerification:'required'}});
 const id=crypto.randomUUID();
 await db.batch([db.prepare('DELETE FROM passkey_challenges WHERE expires_at<=? OR (user_id=? AND purpose=? AND session_hash=?)').bind(now,u.id,'registration',hash),db.prepare('INSERT INTO passkey_challenges(id,challenge,purpose,user_id,session_hash,expires_at) VALUES(?,?,?,?,?,?)').bind(id,options.challenge,'registration',u.id,hash,now+300000)]);
 return out({id,options});
@@ -389,15 +443,22 @@ return out(row);
 if(path==='/members'&&req.method==='POST'){
 if(u.role!=='admin')return out({error:'Forbidden'},403);
 const raw=await readText(req,8192);
-const b=JSON.parse(raw),email=String(b.email||'').trim().toLowerCase(),p=String(b.password||''),name=String(b.name||'').trim();
-if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.length>254||p.length<12||p.length>256||!name||name.length>100)return out({error:'Invalid input'},400);
+const b=JSON.parse(raw),email=loginName(b.email),username=loginName(b.username),p=String(b.password||''),name=String(b.name||'').trim();
+if((email&&!validEmail(email))||(username&&!validNick(username))||(!email&&!username)||p.length<12||p.length>256||!name||name.length>100)return out({error:'Invalid input'},400);
 const id=crypto.randomUUID(),salt=random(),ph=await password(p,salt);
-await db.batch([db.prepare('INSERT INTO users(id,email,name,password_hash,password_salt) VALUES(?,?,?,?,?)').bind(id,email,name,ph,salt),db.prepare("INSERT INTO members(household_id,user_id,role) VALUES(?,?,'member')").bind(u.household_id,id)]);
+if(username){
+ await usernameTable(db);
+ if(await db.prepare('SELECT user_id FROM account_usernames WHERE username=?').bind(username).first())return out({error:'Username already in use'},409);
+}
+await db.batch([db.prepare('INSERT INTO users(id,email,name,password_hash,password_salt) VALUES(?,?,?,?,?)').bind(id,email||id+'@accounts.invalid',name,ph,salt),db.prepare("INSERT INTO members(household_id,user_id,role) VALUES(?,?,'member')").bind(u.household_id,id),
+ ...(username?[db.prepare('INSERT INTO account_usernames(user_id,username) VALUES(?,?)').bind(id,username)]:[])]);
 return out({created:true},201);
 }
 if(path==='/members'&&req.method==='GET'){
 if(u.role!=='admin')return out({error:'Forbidden'},403);
-return out((await db.prepare('SELECT u.id,u.name,u.email,m.role FROM users u JOIN members m ON m.user_id=u.id WHERE m.household_id=?').bind(u.household_id).all()).results);
+await usernameTable(db);
+const {results}=await db.prepare('SELECT u.id,u.name,u.email,m.role,n.username FROM users u JOIN members m ON m.user_id=u.id LEFT JOIN account_usernames n ON n.user_id=u.id WHERE m.household_id=?').bind(u.household_id).all();
+return out(results.map(person=>({...person,email:privateEmail(person.email)?null:person.email})));
 }
 
 if(path==='/logout'&&req.method==='POST'){await db.prepare('DELETE FROM sessions WHERE token_hash=?').bind(hash).run();return out({ok:true})}

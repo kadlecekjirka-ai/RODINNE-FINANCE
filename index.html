@@ -276,7 +276,8 @@ function catIcon(c){let n=c.toLowerCase();return /potrav|droger/.test(n)?'cart':
 
 
 for(const e of db.expenses)e.type=convertType(e);render();
-</script><script type="application/rf-deferred" src="pdf-import.js?v=1.8.5.1"></script><script type="application/rf-deferred" src="receipts.js?v=1.8.5.2"></script><script type="application/rf-deferred" src="account.js?v=1.8.1"></script><script type="application/rf-deferred" src="statement-sync.js"></script><script type="application/rf-deferred">(()=>{let dirty=false;const main=()=>document.getElementById('main');for(const ev of ['input','change'])document.addEventListener(ev,e=>{if(main()?.contains(e.target))dirty=true},true);const original=render;render=function(...args){const result=original.apply(this,args);const settings=page==='Nastavení';document.getElementById('rfAdvanced').hidden=!settings;document.body.classList.toggle('rf-settings',settings);dirty=false;return result};window.rfReceiptBusy=window.rfReceiptBusy||(()=>false);window.rfWorkBusy=()=>sharedBankImporting||dirty||window.rfReceiptBusy?.()||!!edit||!!document.querySelector('#pdfPreview:not(:empty),#receiptReview:not(:empty),#categoryMove:not(:empty)')||!!main()?.contains(document.activeElement)&&document.activeElement.matches('input,select,textarea,[contenteditable=true]');window.rfSyncRender=()=>{if(!window.rfWorkBusy())render()};})();</script><script type="application/rf-deferred" src="expense-sync.js?v=1.8.4.3"></script><script type="application/rf-deferred" src="settings-sync.js?v=1.8.4.2"></script><script type="application/rf-deferred" src="receipt-sync.js?v=1.8.4.2"></script><script src="api-config.js"></script><script type="module">
+</script><script type="application/rf-deferred" src="pdf-import.js?v=1.8.5.1"></script><script type="application/rf-deferred" src="receipts.js?v=1.8.5.2"></script><script type="application/rf-deferred" src="account.js?v=1.8.5.3"></script><script type="application/rf-deferred" src="statement-sync.js"></script><script type="application/rf-deferred">(()=>{let dirty=false;const main=()=>document.getElementById('main');for(const ev of ['input','change'])document.addEventListener(ev,e=>{if(main()?.contains(e.target))dirty=true},true);const original=render;render=function(...args){const result=original.apply(this,args);const settings=page==='Nastavení';document.getElementById('rfAdvanced').hidden=!settings;document.body.classList.toggle('rf-settings',settings);dirty=false;return result};window.rfReceiptBusy=window.rfReceiptBusy||(()=>false);window.rfWorkBusy=()=>sharedBankImporting||dirty||window.rfReceiptBusy?.()||!!edit||!!document.querySelector('#pdfPreview:not(:empty),#receiptReview:not(:empty),#categoryMove:not(:empty)')||!!main()?.contains(document.activeElement)&&document.activeElement.matches('input,select,textarea,[contenteditable=true]');window.rfSyncRender=()=>{if(!window.rfWorkBusy())render()};})();</script><script type="application/rf-deferred" src="expense-sync.js?v=1.8.4.3"></script><script type="application/rf-deferred" src="settings-sync.js?v=1.8.4.2"></script><script type="application/rf-deferred" src="receipt-sync.js?v=1.8.4.2"></script><script src="api-config.js"></script><script type="module">
+import * as accountSession from './account-session.js';
 import {bootstrapVault} from './vault-bootstrap.js';
 import * as receiptParser from './receipt-parser.js';
 import * as receiptImages from './receipt-images.js';
@@ -286,14 +287,15 @@ import * as vehicles from './vehicle-expenses.js';
 import * as householdSync from './household-sync.js';
 if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(console.warn);
 const sharedReceipt=takeSharedReceipt().then(load=>({load}),()=>({invalid:true}));
-await bootstrapVault(async ({state,store,initial})=>{
+await bootstrapVault(async ({state,store,initial,firstVault})=>{
+ window.rfAccountSession=accountSession;window.rfFirstVault=firstVault;
  window.rfReceiptParser=receiptParser;window.rfReceiptImages=receiptImages;window.rfStatementMonths=statementMonths;window.rfVehicles=vehicles;window.rfHouseholdSync=householdSync;window.rfVaultState=state;window.rfVaultStore=store;window.rfInitialData=initial;window.rfInitialToken=await state.read('rf-auth-v1');
  for(const old of document.querySelectorAll('script[type="application/rf-deferred"]')){
   const script=document.createElement('script');
   if(old.src){await new Promise((resolve,reject)=>{script.onload=resolve;script.onerror=reject;script.src=old.src;old.replaceWith(script)})}
   else{script.textContent=old.textContent;old.replaceWith(script)}
  }
- delete window.rfInitialData;delete window.rfInitialToken;await state.write('rf1',db);
+ delete window.rfFirstVault;delete window.rfInitialData;delete window.rfInitialToken;await state.write('rf1',db);
  const lockButton=document.createElement('button');
  lockButton.textContent='Zamknout aplikaci';
  lockButton.type='button';
@@ -302,8 +304,17 @@ await bootstrapVault(async ({state,store,initial})=>{
  let lastActivity=Date.now(),locking=false;
  const lockSelect=document.createElement('select');
  lockSelect.setAttribute('aria-label','Automatické zamykání');
- let lockMinutes=[1,5,15,30].includes(db.lockMinutes)?db.lockMinutes:5;
- for(const n of [1,5,15,30]){const o=document.createElement('option');o.value=n;o.textContent='Zamknout po '+n+' min';lockSelect.append(o)}
+ const lockIntervals=[1,5,15,30,60,0],lockKey='rf-device-lock-minutes';
+ let lockMinutes=15;
+ try{
+  const preference=localStorage.getItem(lockKey);
+  if(preference!==null&&lockIntervals.includes(Number(preference)))lockMinutes=Number(preference);
+  else{
+   if(!firstVault&&lockIntervals.includes(db.lockMinutes))lockMinutes=db.lockMinutes;
+   localStorage.setItem(lockKey,String(lockMinutes));
+  }
+ }catch{}
+ for(const n of lockIntervals){const o=document.createElement('option');o.value=n;o.textContent=n?'Zamknout po '+n+' min':'Pouze ruční zamykání';lockSelect.append(o)}
  lockSelect.value=String(lockMinutes);lockButton.after(lockSelect);
  const bioForm=document.createElement('form'),bioPassword=document.createElement('input'),bioButton=document.createElement('button'),bioStatus=document.createElement('span');
  bioPassword.type='password';bioPassword.autocomplete='current-password';bioPassword.placeholder='Heslo trezoru';bioPassword.required=true;bioPassword.minLength=12;
@@ -378,7 +389,12 @@ await bootstrapVault(async ({state,store,initial})=>{
 
  bioForm.onsubmit=async e=>{e.preventDefault();if(locking||bioButton.disabled)return;bioButton.disabled=true;const password=bioPassword.value;bioPassword.value='';try{if(bioEnabled)await store.disableBiometric(password);else await store.enableBiometric(password);bioEnabled=await store.hasBiometric();bioDraw();bioStatus.textContent=bioEnabled?'Biometrika aktivována.':'Biometrika deaktivována.'}catch(e){bioStatus.textContent='Operace selhala: '+e.message}finally{bioButton.disabled=false}};
 
- lockSelect.onchange=async()=>{const previous=lockMinutes;lockMinutes=Number(lockSelect.value);db.lockMinutes=lockMinutes;try{await state.write('rf1',db)}catch(e){lockMinutes=previous;db.lockMinutes=previous;lockSelect.value=String(previous);alert('Nastavení se nepodařilo uložit.')}};
+ lockSelect.onchange=()=>{
+  const selected=Number(lockSelect.value);
+  if(!lockIntervals.includes(selected))return;
+  try{localStorage.setItem(lockKey,String(selected));lockMinutes=selected;}
+  catch{lockSelect.value=String(lockMinutes);alert('Nastavení se nepodařilo uložit.');}
+ };
 
  const lock=async()=>{
   if(locking||window.rfInitializingSync)return;
@@ -392,7 +408,7 @@ await bootstrapVault(async ({state,store,initial})=>{
  };
  lockButton.onclick=lock;window.rfLock=lock;if(window.rfPendingLock){delete window.rfPendingLock;await lock();return;}
  for(const event of ['pointerdown','keydown','touchstart','input'])document.addEventListener(event,e=>{if(e.isTrusted&&!locking)lastActivity=Date.now()},{capture:true,passive:true});
- const check=()=>{if(Date.now()-lastActivity>=lockMinutes*60000)void lock()};
+ const check=()=>{if(lockMinutes&&Date.now()-lastActivity>=lockMinutes*60000)void lock()};
  setInterval(check,1000);
  document.addEventListener('visibilitychange',check);
  window.addEventListener('pageshow',check);

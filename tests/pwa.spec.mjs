@@ -655,3 +655,48 @@ test('prefers legacy imported transactions to a newer manual expense and support
  await expect(page.locator('#statementStatus')).toContainText('Partnerka · čeká na výpis');
  await expect(page.locator('#statementStatus')).not.toContainText('Starší bankovní transakce');
 });
+
+test('signs in two mobile profiles and keeps vault sessions and lock settings device-specific',async({browser})=>{
+ const origin='http://127.0.0.1:8415';
+ const identities=[
+  {login:'jirka',name:'Jiří',role:'admin',token:'a'.repeat(64),id:'owner'},
+  {login:'partnerka',name:'Partnerka',role:'member',token:'b'.repeat(64),id:'partner'},
+ ];
+ const contexts=await Promise.all(identities.map(()=>browser.newContext({hasTouch:true,isMobile:true,viewport:{width:390,height:844}})));
+ try{
+  for(const [index,context] of contexts.entries()){
+   const identity=identities[index];
+   await context.route('**/api-config.js',route=>route.fulfill({contentType:'text/javascript',body:'window.rfApiOrigin='+JSON.stringify(origin)}));
+   await context.route(url=>url.origin===origin&&['/me','/login'].includes(url.pathname),async route=>{
+    const incoming=route.request();
+    if(new URL(incoming.url()).pathname==='/login'){
+     expect(incoming.postDataJSON()).toEqual({login:identity.login,password:'test-cloud-password'});
+     return route.fulfill({json:{token:identity.token}});
+    }
+    expect(incoming.headers().authorization).toBe('Bearer '+identity.token);
+    return route.fulfill({json:{id:identity.id,username:identity.login,name:identity.name,role:identity.role,household_id:'home',expires_at:Date.now()+30*86400000}});
+   });
+   const page=await context.newPage();
+   await page.goto(origin+'/');
+   await expect(page.getByText(/^Krok 1 ze 2/)).toBeVisible();
+   await openVault(page);
+   await expect(page.getByRole('heading',{name:'Krok 2 ze 2 – Přihlášení domácnosti'})).toBeVisible();
+   await page.getByLabel('Uživatelské jméno nebo e-mail',{exact:true}).fill(identity.login);
+   await page.locator('#rfAccountPanel form').first().getByLabel('Heslo',{exact:true}).fill('test-cloud-password');
+   await page.getByRole('button',{name:'Přihlásit',exact:true}).click();
+   await expect.poll(()=>page.evaluate(()=>window.rfVaultState.read('rf-auth-v1'))).toBe(identity.token);
+   await page.getByRole('button',{name:'Nastavení',exact:true}).click();
+   await page.getByText('Účet, synchronizace a úložiště',{exact:true}).click();
+   const lock=page.getByLabel('Automatické zamykání');
+   await expect(lock).toHaveValue('15');
+   if(index===0)await lock.selectOption('60');
+   await page.reload();
+   await openVault(page);
+   await expect(page.getByRole('button',{name:'Přihlášení',exact:true})).toBeHidden();
+   expect(await page.evaluate(()=>window.rfAuthToken())).toBe(identity.token);
+   await page.getByRole('button',{name:'Nastavení',exact:true}).click();
+   await page.getByText('Účet, synchronizace a úložiště',{exact:true}).click();
+   await expect(lock).toHaveValue(index===0?'60':'15');
+  }
+ }finally{await Promise.all(contexts.map(context=>context.close()));}
+});
