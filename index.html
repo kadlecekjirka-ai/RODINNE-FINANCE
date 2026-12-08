@@ -332,14 +332,11 @@ await bootstrapVault(async ({state,store,initial,firstVault})=>{
  biometricToggle.setAttribute('aria-controls','rfBiometric');biometricToggle.setAttribute('aria-expanded','false');
  bioForm.id='rfBiometric';bioForm.hidden=true;bioForm.style.marginBottom='12px';
  bioPassword.setAttribute('aria-label','Heslo trezoru');
- document.getElementById('rfAccess').append(biometricToggle);
- document.getElementById('rfAccessPanel').append(bioForm);
+ advanced.append(biometricToggle,bioForm);
  biometricToggle.onclick=()=>{
   bioForm.hidden=!bioForm.hidden;
   biometricToggle.setAttribute('aria-expanded',String(!bioForm.hidden));
   if(bioForm.hidden){bioPassword.value='';return;}
-  document.getElementById('rfAccountToggle').setAttribute('aria-expanded','false');
-  document.getElementById('rfAccountPanel').hidden=true;
   bioPassword.focus();
  };
  bioDraw();bioForm.append(bioPassword,bioButton,bioStatus);

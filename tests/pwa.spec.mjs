@@ -10,7 +10,7 @@ async function openVault(page){
   await page.getByLabel('Zopakujte heslo').fill(password);
   await create.click();
  }else await page.getByRole('button',{name:'Odemknout',exact:true}).click();
- await expect(page.getByRole('button',{name:'Otisk prstu',exact:true})).toBeVisible();
+ await expect(page.getByRole('button',{name:'Přehled',exact:true})).toBeVisible();
 }
 
 function testPdf(lines=['LIDL','CELKEM 89.90']){
@@ -156,24 +156,25 @@ test('exports and restores a vault through the visible UI in two profiles',async
  }finally{await profile.close();}
 });
 
-test('shows only sign-in and fingerprint in the header',async({page})=>{
+test('keeps biometric settings out of the header',async({page})=>{
  await page.goto('/');
  await openVault(page);
  const banner=page.getByRole('banner');
- await expect(banner.getByRole('button')).toHaveText(['Přihlášení','Otisk prstu']);
+ await expect(banner.getByRole('button')).toHaveText(['Přihlášení']);
  await expect(banner.locator('.rf-version')).toHaveText(appVersion);
  const login=banner.getByRole('button',{name:'Přihlášení',exact:true});
- const fingerprint=banner.getByRole('button',{name:'Otisk prstu',exact:true});
+ const fingerprint=page.getByRole('button',{name:'Otisk prstu',exact:true});
  await expect(page.getByRole('button',{name:'Zamknout aplikaci'})).toBeHidden();
  await login.click();
  await expect(page.getByRole('heading',{name:'Přihlášení domácnosti'})).toBeVisible();
- await fingerprint.click();
+ await login.click();
  await expect(page.getByRole('heading',{name:'Přihlášení domácnosti'})).toBeHidden();
+ await page.getByRole('button',{name:'Nastavení',exact:true}).click();
+ await page.getByText('Účet, synchronizace a úložiště',{exact:true}).click();
+ await fingerprint.click();
  await expect(page.getByRole('button',{name:'Zapnout otisk prstu'})).toBeVisible();
  await fingerprint.click();
  await expect(page.getByRole('button',{name:'Zapnout otisk prstu'})).toBeHidden();
- await page.getByRole('button',{name:'Nastavení',exact:true}).click();
- await page.getByText('Účet, synchronizace a úložiště',{exact:true}).click();
  await expect(page.getByRole('button',{name:'Zamknout aplikaci'})).toBeVisible();
  await expect(page.getByRole('button',{name:'Stáhnout šifrovanou zálohu'})).toBeVisible();
  await page.getByRole('button',{name:'Přehled',exact:true}).click();
@@ -204,6 +205,8 @@ test('offers fingerprint first and keeps password available',async({page})=>{
  });
  await page.goto('/');
  await openVault(page);
+ await page.getByRole('button',{name:'Nastavení',exact:true}).click();
+ await page.getByText('Účet, synchronizace a úložiště',{exact:true}).click();
  await page.getByRole('button',{name:'Otisk prstu',exact:true}).click();
  await page.getByLabel('Heslo trezoru',{exact:true}).fill(password);
  await page.getByRole('button',{name:'Zapnout otisk prstu'}).click();
@@ -215,7 +218,7 @@ test('offers fingerprint first and keeps password available',async({page})=>{
  await page.getByRole('button',{name:'Použít heslo',exact:true}).click();
  await expect(page.getByLabel('Heslo trezoru',{exact:true})).toBeVisible();
  await fingerprint.click();
- await expect(page.getByRole('button',{name:'Otisk prstu',exact:true})).toBeVisible();
+ await expect(page.getByRole('button',{name:'Přehled',exact:true})).toBeVisible();
 });
 
 test('routes a shared Raiffeisenbank PDF into the verified bank import',async({page})=>{
