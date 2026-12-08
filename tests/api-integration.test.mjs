@@ -225,3 +225,68 @@ test('statement confirmations are idempotent and scoped to the signed-in member 
  assert.deepEqual((await (await request(path,{token:outside})).json()).months,{});
  assert.deepEqual(await (await request('/sync/import-seen',{token:owner})).json(),[]);
 });
+
+test('existing accounts keep their identity when adding a case-insensitive nickname',async()=>{
+ const {env,request,payload,login}=fixture();
+ assert.equal((await request('/setup',{body:{...payload,setup:env.SETUP_SECRET}})).status,201);
+ const token=await login(payload);
+ const first=await (await request('/me',{token})).json();
+ assert.equal(first.username,null);
+ assert.equal((await request('/profile/username',{token,body:{username:'Jirka',password:'wrong'}})).status,401);
+ assert.equal((await request('/profile/username',{token,body:{username:'Jirka',password:payload.password}})).status,200);
+ const nickname=await login({login:'JIRKA',password:payload.password});
+ const after=await (await request('/me',{token:nickname})).json();
+ assert.equal(after.id,first.id);assert.equal(after.role,first.role);assert.equal(after.household_id,first.household_id);
+ assert.equal(after.email,payload.email);assert.equal(after.username,'jirka');
+ assert.ok(await login(payload));
+ assert.equal((await request('/members',{token,body:{username:'JiRkA',name:'Duplicate',password:payload.password}})).status,409);
+ assert.equal((await request('/members',{token,body:{username:'partnerka',name:'Partnerka',password:payload.password}})).status,201);
+ const memberToken=await login({username:'PARTNERKA',password:payload.password});
+ const member=await (await request('/me',{token:memberToken})).json();
+ assert.equal(member.email,null);assert.equal(member.household_id,first.household_id);assert.equal(member.role,'member');
+ assert.equal((await request('/profile/username',{token,body:{username:'PARTNERKA',password:payload.password}})).status,409);
+ assert.equal((await request('/password/reset-member',{token,body:{id:member.id,adminPassword:payload.password,newPassword:'reset-member-password'}})).status,200);
+ assert.equal((await request('/me',{token:memberToken})).status,401);
+ assert.ok(await login({login:'partnerka',password:'reset-member-password'}));
+ assert.equal((await request('/profile/username',{token,body:{username:'jirka-novy',password:payload.password}})).status,200);
+ assert.equal((await request('/login',{body:{login:'jirka',password:payload.password}})).status,401);
+ assert.ok(await login({login:'jirka-novy',password:payload.password}));
+});
+
+test('rotates a nearing-expiry session once while retaining remote device revocation',async()=>{
+ const {env,request,payload,login}=fixture();
+ assert.equal((await request('/setup',{body:{...payload,setup:env.SETUP_SECRET}})).status,201);
+ const token=await login(payload),other=await login(payload);
+ const nickname=await (await request('/me',{token})).json();
+ const next='a'.repeat(64),path='/sessions/rotate';
+ assert.equal((await request(path,{token,body:{nextToken:next}})).status,409);
+ const hash=Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(env.AUTH_SECRET+token))).toString('hex');
+ const device=await env.DB.prepare('SELECT id FROM sessions WHERE token_hash=?').bind(hash).first();
+ await env.DB.prepare('UPDATE sessions SET expires_at=? WHERE token_hash=?').bind(Date.now()+3600000,hash).run();
+ const result=await request(path,{token,body:{nextToken:next}});
+ assert.equal(result.status,200);
+ const {expires_at}=await result.json();
+ assert.ok(Math.abs(expires_at-Date.now()-30*86400000)<3000);
+ assert.equal((await request('/me',{token})).status,401);
+ const nextProfile=await (await request('/me',{token:next})).json();
+ assert.equal(nextProfile.id,nickname.id);
+ assert.equal((await request('/sessions/revoke',{token:other,body:{id:device.id}})).status,200);
+ assert.equal((await request('/me',{token:next})).status,401);
+ assert.equal((await request(path,{token:next,body:{nextToken:'b'.repeat(64)}})).status,401);
+ assert.equal((await request('/me',{token:other})).status,200);
+});
+
+test('a nickname-only administrator can use a recovery code once',async()=>{
+ const {env,request,payload,login}=fixture();
+ const admin={username:'spravce',password:payload.password};
+ assert.equal((await request('/setup',{body:{...admin,setup:env.SETUP_SECRET}})).status,201);
+ const token=await login(admin);
+ const result=await request('/recovery/generate',{token,body:{password:admin.password}});
+ assert.equal(result.status,200);
+ const {codes}=await result.json();
+ const body={login:'SPRAVCE',code:codes[0],newPassword:'recovered-admin-password'};
+ assert.equal((await request('/recovery/use',{body})).status,200);
+ assert.equal((await request('/recovery/use',{body})).status,401);
+ assert.equal((await request('/me',{token})).status,401);
+ assert.ok(await login({...admin,password:body.newPassword}));
+});
