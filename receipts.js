@@ -8,7 +8,7 @@ async function compressReceipt(file){
 }
 
 let receiptDraft=null,receiptSource=null,receiptEditing=null,receiptHash='';
-window.rfReceiptBusy=()=>!!(receiptDraft||receiptSource||receiptEditing||window.rfReceiptReading||savingReceipt);window.rfSyncRender=()=>{if(!window.rfReceiptBusy())render()};function cancelReceiptReview(){receiptDraft=null;receiptSource=null;receiptEditing=null;receiptHash='';receiptPhotos=[];render()}
+window.rfReceiptBusy=()=>!!(receiptDraft||receiptSource||receiptEditing||window.rfReceiptReading||savingReceipt);window.rfSyncRender=()=>{if(!window.rfReceiptBusy())render()};function cancelReceiptReview(){if(window.rfReceiptReading||savingReceipt)return;receiptDraft=null;receiptSource=null;receiptEditing=null;receiptHash='';receiptPhotos=[];render()}
 function receiptVault(){const store=window.rfVaultStore;if(!store?.isUnlocked())throw Error('Trezor je zamčen.');return store}
 async function receiptFile(key,value){const store=receiptVault();return value===undefined?store.readFile(key):store.writeFile(key,value)}
 function receiptPage(){
@@ -96,6 +96,17 @@ async function receiptPdfText(file,status){
 }
 const receiptDigest=async file=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer())),
  byte=>byte.toString(16).padStart(2,'0')).join('');
+
+async function isDuplicateReceiptFile(hash){
+ for(const saved of db.receipts||[]){
+  if(saved.hash===hash||saved.sourceHash===hash)return true;
+  if(!saved.hash){
+   const original=await receiptFile(saved.id);
+   if(original&&await receiptDigest(original)===hash)return true;
+  }
+ }
+ return false;
+}
 
 function receiptPhotoInput(input,append=false){
  const files=[...input.files];input.value='';
@@ -223,7 +234,7 @@ async function readReceipt(input,append=false){
   if(!append&&typed.length===1){
    receiptSource=typed[0];
    receiptHash=await receiptDigest(receiptSource);
-   if((db.receipts||[]).some(saved=>saved.hash===receiptHash||saved.sourceHash===receiptHash)){
+   if(await isDuplicateReceiptFile(receiptHash)){
     status.textContent='Totožný soubor již byl uložen.';receiptSource=null;return;
    }
   }
@@ -288,7 +299,7 @@ async function commitReceipt(){let r=receiptDraft,mode=$('rmatch').value;if(rece
  if(receiptPhotos.some(part=>!part.canvas))return alert('Odeber části, které nelze otevřít, nebo je vyfoť znovu.');
  receiptSource=await window.rfReceiptImages.combineReceiptImages(receiptPhotos.map(part=>part.canvas));
  receiptHash=await receiptDigest(receiptSource);r.sourceHash=receiptHash;
-}let file;try{if(receiptSource){file=await compressReceipt(receiptSource);r.hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer())),b=>b.toString(16).padStart(2,'0')).join('');if((db.receipts||[]).some(x=>x.hash===r.hash||x.sourceHash===r.sourceHash&&!!r.sourceHash))return alert('Totožný soubor již byl uložen.');}}catch(e){return alert('Originál nelze uložit: '+e.message)}delete r.unread;const priorDb=structuredClone(db);db.receipts??=[];db.receiptRules??={};r.link=mode==='archive'?'':match?.id||r.id;db.receipts.push(r);for(let i of r.items)Object.defineProperty(db.receiptRules,i.name.toLowerCase(),{value:i.cat,writable:true,configurable:true,enumerable:true});if(mode!=='archive'){
+}let file;try{if(receiptSource){file=await compressReceipt(receiptSource);r.hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer())),b=>b.toString(16).padStart(2,'0')).join('');if((await isDuplicateReceiptFile(r.hash)||r.sourceHash!==r.hash&&await isDuplicateReceiptFile(r.sourceHash)))return alert('Totožný soubor již byl uložen.');}}catch(e){return alert('Originál nelze uložit: '+e.message)}delete r.unread;const priorDb=structuredClone(db);db.receipts??=[];db.receiptRules??={};r.link=mode==='archive'?'':match?.id||r.id;db.receipts.push(r);for(let i of r.items)Object.defineProperty(db.receiptRules,i.name.toLowerCase(),{value:i.cat,writable:true,configurable:true,enumerable:true});if(mode!=='archive'){
  const groups=receiptExpenseGroups(r.items,match);
  if(groups.some(group=>group.amount<=0)){db=priorDb;return alert('Kategorie musí mít kladný součet.');}
  if(match)db.expenses=db.expenses.filter(e=>e.id!==match.id);

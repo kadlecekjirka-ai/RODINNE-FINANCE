@@ -520,6 +520,8 @@ test('accepts a mobile camera JPEG with missing MIME and preserves it when OCR f
    const receipt=state.receipts?.[0];
    return receipt&&{shop:receipt.shop,type:(await window.rfVaultStore.readFile(receipt.id)).type};
   })).toEqual({shop:'Restaurace U lípy',type:'image/jpeg'});
+  await camera.setInputFiles({name:'camera-again.jpg',mimeType:'image/jpeg',buffer:Buffer.from(bytes)});
+  await expect(page.getByText('Totožný soubor již byl uložen.')).toBeVisible();
  }finally{await profile.close();}
 });
 
