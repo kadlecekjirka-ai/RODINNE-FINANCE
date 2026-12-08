@@ -1,3 +1,4 @@
+import {automobileCategory,vehicleFields,validVehicleFields} from './vehicle-expenses.js';
 import {generateRegistrationOptions,verifyRegistrationResponse,generateAuthenticationOptions,verifyAuthenticationResponse} from './api-build/node_modules/@simplewebauthn/server/esm/index.js';
 const enc=new TextEncoder();
 const hex=b=>Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,'0')).join('');
@@ -236,7 +237,7 @@ const b=JSON.parse(raw),id=b.id,v=b.version,d=b.data;
 if(!/^[a-f0-9-]{36}$/i.test(id)||!Number.isSafeInteger(v)||v<0||typeof b.deleted!=='boolean'||!d||d.id!==id)return out({error:'Invalid receipt'},400);
 if(!b.deleted&&(!Array.isArray(d.items)||d.items.length>1000||typeof d.shop!=='string'||typeof d.date!=='string'||!Number.isFinite(d.total)||d.total<=0||!/^([a-f0-9]{64})?$/.test(d.hash||'')))return out({error:'Invalid receipt data'},400);
 if(!b.deleted&&d.items.some(item=>!item||typeof item.name!=='string'||typeof item.cat!=='string'||
- !Number.isFinite(item.amount)||!Number.isFinite(item.qty)||item.qty<=0))return out({error:'Invalid receipt item'},400);
+ !Number.isFinite(item.amount)||!Number.isFinite(item.qty)||item.qty<=0||!validVehicleFields(item)))return out({error:'Invalid receipt item'},400);
 const data=JSON.stringify(d),hash=d.hash||null;let row;
 if(v===0&&!b.deleted){if(hash&&await db.prepare("SELECT id FROM receipts WHERE household_id=? AND file_hash=? AND deleted=0").bind(u.household_id,hash).first())return out({error:'Duplicate receipt'},409);
 row=await db.prepare("INSERT INTO receipts(household_id,id,data,file_hash,version,updated_by,deleted) VALUES(?,?,?,?,1,?,0) ON CONFLICT(household_id,id) DO NOTHING RETURNING version").bind(u.household_id,id,data,hash,u.id).first();}
@@ -327,6 +328,15 @@ for(const k of ['cat','note','type','person']){if(typeof (d[k]??'')!=='string'||
 }
 if(!b.deleted&&d.receiptId){if(typeof d.receiptId!=='string'||!/^[a-f0-9-]{36}$/i.test(d.receiptId))return out({error:'Invalid receipt link'},400);clean.receiptId=d.receiptId;}
 if(!b.deleted&&d.bankCode){if(typeof d.bankCode!=='string'||!/^[a-f0-9]{64}$/.test(d.bankCode))return out({error:'Invalid transaction fingerprint'},400);clean.bankCode=d.bankCode;}
+if(!b.deleted){
+ if(!validVehicleFields(d))return out({error:'Invalid vehicle expense'},400);
+ let vehicleData=d;
+ if(v>0&&clean.cat===automobileCategory&&(!Object.hasOwn(d,'vehicle')||!Object.hasOwn(d,'subcategory'))){
+  const previous=await db.prepare("SELECT data FROM expenses WHERE household_id=? AND id=? AND version=? AND deleted=0").bind(u.household_id,id,v).first();
+  vehicleData={...vehicleFields(previous?JSON.parse(previous.data):{}),...d};
+ }
+ Object.assign(clean,vehicleFields(vehicleData));
+}
 await db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_expense_bank_hash ON expenses(household_id,json_extract(data,'$.bankCode')) WHERE deleted=0 AND json_extract(data,'$.bankCode') IS NOT NULL").run();
 if(clean.bankCode&&await db.prepare("SELECT id FROM expenses WHERE household_id=? AND deleted=0 AND json_extract(data,'$.bankCode')=? AND id<>?").bind(u.household_id,clean.bankCode,id).first())return out({error:'Duplicate bank transaction'},409);
 const data=JSON.stringify(clean);let row;

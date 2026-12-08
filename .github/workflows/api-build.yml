@@ -1,7 +1,7 @@
 name: Finance build and integration
 on:
   push:
-    branches: [vault-integration]
+    branches: [vault-integration, vehicle-expenses]
   workflow_dispatch:
 permissions:
   contents: read

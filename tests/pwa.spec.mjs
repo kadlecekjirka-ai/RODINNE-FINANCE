@@ -120,6 +120,10 @@ test('exports and restores a vault through the visible UI in two profiles',async
  await page.getByRole('button',{name:'Výdaje',exact:true}).click();
  await page.locator('input[name="amount"]').fill('199.90');
  await page.locator('input[name="note"]').fill('Přenesený záznam');
+ await page.locator('select[name="cat"]').selectOption('Automobily');
+ await page.getByRole('combobox',{name:'Podkategorie automobilů',exact:true}).selectOption('Pohonné hmoty');
+ await page.getByRole('combobox',{name:'Vozidlo',exact:true}).selectOption('Ford Transit Custom');
+ await expect(page.locator('select[name="type"]')).toHaveValue('Pravidelné variabilní');
  await page.getByRole('button',{name:'Uložit',exact:true}).click();
  await expect(page.getByText('Přenesený záznam')).toBeVisible();
  await page.getByRole('button',{name:'Nastavení',exact:true}).click();
@@ -139,7 +143,7 @@ test('exports and restores a vault through the visible UI in two profiles',async
   await fresh.getByLabel('Heslo trezoru',{exact:true}).fill(password);
   await fresh.getByRole('button',{name:'Vytvořit trezor'}).click();
   await fresh.getByRole('button',{name:'Výdaje',exact:true}).click();
-  await expect(fresh.getByText('Přenesený záznam')).toBeVisible();
+  await expect(fresh.getByText(/Pohonné hmoty · Ford Transit Custom · Přenesený záznam/)).toBeVisible();
  }finally{await profile.close();}
 });
 
@@ -209,7 +213,7 @@ test('routes a shared Raiffeisenbank PDF into the verified bank import',async({p
  await openVault(page);
  await expect.poll(()=>page.evaluate(()=>!!navigator.serviceWorker.controller)).toBe(true);
  const pdf=testPdf(['Raiffeisenbank','01.12.2026 Platba kartou -89.90 CZK',
-  '1234567890 LIDL',String.raw`V\375daje celkem: 89.90`]);
+  '1234567890 SHELL',String.raw`V\375daje celkem: 89.90`]);
  await sharePdf(page,pdf,'vypis-rb.pdf');
  await expect(page.getByRole('button',{name:'Odemknout',exact:true})).toBeVisible();
  await openVault(page);
@@ -226,6 +230,13 @@ test('routes a shared Raiffeisenbank PDF into the verified bank import',async({p
  await page.getByRole('button',{name:'Načíst sdílený výpis'}).click();
  await expect(page.getByRole('heading',{name:'Kontrola importu'})).toBeVisible();
  await expect(page.getByText('Nové transakce: 1')).toBeVisible();
+ await expect(page.getByLabel('Kategorie transakce')).toHaveValue('Automobily');
+ await expect(page.getByRole('combobox',{name:'Podkategorie automobilů',exact:true})).toHaveValue('Pohonné hmoty');
+ await page.getByRole('combobox',{name:'Vozidlo',exact:true}).selectOption('Ford Transit Custom');
+ await page.getByRole('button',{name:'Uložit vybrané'}).click();
+ const saved=await page.evaluate(()=>window.rfVaultState.read('rf1'));
+ expect(saved.expenses[0]).toMatchObject({cat:'Automobily',subcategory:'Pohonné hmoty',vehicle:'Ford Transit Custom',type:'Pravidelné variabilní'});
+
  await expect(page.getByRole('button',{name:'Načíst sdílený výpis'})).toBeHidden();
  await expect(page.getByRole('heading',{name:'Účtenky',exact:true})).toBeHidden();
 });
@@ -258,4 +269,62 @@ test('automatically saves an economical receipt image without a quality selector
   return result;
  });
  expect(saved).toEqual({type:'image/jpeg',width:2400,smaller:true,hasQualityOption:false,pdfUnchanged:true});
+});
+
+test('compares monthly and annual operating costs without including vehicle purchases',async({page})=>{
+ await page.goto('/');
+ await openVault(page);
+ await page.evaluate(async()=>{
+  const base={cat:'Automobily',type:'Pravidelné variabilní'};
+  db.expenses=[
+   {...base,id:'a',date:'2026-12-01',amount:120,vehicle:'Ford Transit Custom',subcategory:'Pohonné hmoty',note:'Palivo prosinec'},
+   {...base,id:'b',date:'2026-11-01',amount:60,vehicle:'Ford Transit Custom',subcategory:'Pohonné hmoty',note:'Palivo listopad'},
+   {...base,id:'c',date:'2026-12-01',amount:20000,vehicle:'Volkswagen ID.3',subcategory:'Nákup automobilu',note:'Nákup auta'},
+   {...base,id:'d',date:'2026-12-01',amount:35,note:'Starší záznam'},
+  ];
+  await save();
+ });
+ await page.getByLabel('Vybraný měsíc').fill('2026-12');
+ await page.getByRole('combobox',{name:'Vybraný rok',exact:true}).selectOption('2026');
+ const monthly=page.locator('.vehicle-stats').first(),yearly=page.locator('.vehicle-stats').last();
+ await expect(monthly.getByRole('row',{name:/Ford Transit Custom/}).getByRole('cell').first()).toHaveText(/120,00/);
+ await expect(yearly.getByRole('row',{name:/Ford Transit Custom/}).getByRole('cell').first()).toHaveText(/180,00/);
+ await expect(monthly.getByRole('row',{name:/Volkswagen ID.3/}).getByRole('cell').first()).toHaveText(/0,00/);
+ await expect(monthly.getByRole('row',{name:/Volkswagen ID.3/}).getByRole('cell').nth(1)).toHaveText(/20\s000,00/);
+ await expect(monthly.getByRole('row',{name:/Bez přiřazení/}).getByRole('cell').first()).toHaveText(/35,00/);
+ await page.getByRole('button',{name:'Výdaje',exact:true}).click();
+ await page.getByText('Filtry výdajů',{exact:true}).click();
+ await page.getByRole('combobox',{name:'Vozidlo výdaje',exact:true}).selectOption('Ford Transit Custom');
+ await page.getByRole('combobox',{name:'Měsíc výdaje',exact:true}).selectOption('12');
+ await expect(page.getByText(/Palivo prosinec/)).toBeVisible();
+ await expect(page.getByText(/Palivo listopad|Nákup auta|Starší záznam/)).toHaveCount(0);
+ await page.getByRole('button',{name:'✎'}).click();
+ await expect(page.getByRole('combobox',{name:'Vozidlo',exact:true})).toHaveValue('Ford Transit Custom');
+ await page.getByRole('combobox',{name:'Podkategorie automobilů',exact:true}).selectOption('Neočekávané opravy');
+ await expect(page.locator('select[name="type"]')).toHaveValue('Mimořádné');
+});
+
+test('splits a receipt by vehicle and subcategory and preserves the total',async({page})=>{
+ await page.goto('/');
+ await openVault(page);
+ await page.getByRole('button',{name:'Účtenky',exact:true}).click();
+ await page.evaluate(()=>{
+  receiptDraft={shop:'Test čerpací stanice',date:'2026-12-07',total:100,pay:'Hotově',items:[
+   {name:'Palivo',qty:1,unit:'l',amount:60,cat:'Automobily'},
+   {name:'Elektřina',qty:1,unit:'ks',amount:40,cat:'Automobily'},
+  ]};
+  showReceiptReview();
+ });
+ const categories=page.getByRole('combobox',{name:'Podkategorie automobilů',exact:true});
+ const vehicles=page.getByRole('combobox',{name:'Vozidlo',exact:true});
+ await categories.nth(0).selectOption('Pohonné hmoty');
+ await vehicles.nth(0).selectOption('Ford Transit Custom');
+ await categories.nth(1).selectOption('Nabíjení elektromobilu');
+ await vehicles.nth(1).selectOption('Volkswagen ID.3');
+ await page.locator('#rmatch').selectOption('new');
+ await page.getByRole('button',{name:'Uložit účtenku',exact:true}).click();
+ await expect.poll(()=>page.evaluate(async()=>(await window.rfVaultState.read('rf1')).expenses)).toMatchObject([
+  {cat:'Automobily',subcategory:'Pohonné hmoty',vehicle:'Ford Transit Custom',amount:60},
+  {cat:'Automobily',subcategory:'Nabíjení elektromobilu',vehicle:'Volkswagen ID.3',amount:40},
+ ]);
 });
