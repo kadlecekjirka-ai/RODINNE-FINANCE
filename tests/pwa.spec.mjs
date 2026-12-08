@@ -119,13 +119,15 @@ test('exports and restores a vault through the visible UI in two profiles',async
  await openVault(page);
  await page.getByRole('button',{name:'Výdaje',exact:true}).click();
  await page.locator('input[name="amount"]').fill('199.90');
- await page.locator('input[name="note"]').fill('Přenesený záznam');
+ const note=page.getByRole('textbox',{name:'Krátká poznámka'});
+ await expect(note).toHaveAttribute('placeholder','Např. Lidl, Napajedla');
+ await note.fill('Lidl, Napajedla');
  await page.locator('select[name="cat"]').selectOption('Automobily');
  await page.getByRole('combobox',{name:'Podkategorie automobilů',exact:true}).selectOption('Pohonné hmoty');
  await page.getByRole('combobox',{name:'Vozidlo',exact:true}).selectOption('Ford Transit Custom');
  await expect(page.locator('select[name="type"]')).toHaveValue('Pravidelné variabilní');
  await page.getByRole('button',{name:'Uložit',exact:true}).click();
- await expect(page.getByText('Přenesený záznam')).toBeVisible();
+ await expect(page.getByText('Lidl, Napajedla')).toBeVisible();
  await page.getByRole('button',{name:'Nastavení',exact:true}).click();
  await page.getByText('Účet, synchronizace a úložiště',{exact:true}).click();
  const downloaded=page.waitForEvent('download');
@@ -143,7 +145,7 @@ test('exports and restores a vault through the visible UI in two profiles',async
   await fresh.getByLabel('Heslo trezoru',{exact:true}).fill(password);
   await fresh.getByRole('button',{name:'Vytvořit trezor'}).click();
   await fresh.getByRole('button',{name:'Výdaje',exact:true}).click();
-  await expect(fresh.getByText(/Pohonné hmoty · Ford Transit Custom · Přenesený záznam/)).toBeVisible();
+  await expect(fresh.getByText(/Pohonné hmoty · Ford Transit Custom · Lidl, Napajedla/)).toBeVisible();
  }finally{await profile.close();}
 });
 
