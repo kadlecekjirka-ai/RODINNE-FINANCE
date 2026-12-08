@@ -1,4 +1,6 @@
 import {expect, test} from '@playwright/test';
+import {readFileSync} from 'node:fs';
+const appVersion=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8')).version;
 
 const password='browser-vault-password-185';
 async function openVault(page){
@@ -159,6 +161,7 @@ test('shows only sign-in and fingerprint in the header',async({page})=>{
  await openVault(page);
  const banner=page.getByRole('banner');
  await expect(banner.getByRole('button')).toHaveText(['Přihlášení','Otisk prstu']);
+ await expect(banner.locator('.rf-version')).toHaveText(appVersion);
  const login=banner.getByRole('button',{name:'Přihlášení',exact:true});
  const fingerprint=banner.getByRole('button',{name:'Otisk prstu',exact:true});
  await expect(page.getByRole('button',{name:'Zamknout aplikaci'})).toBeHidden();
@@ -674,7 +677,7 @@ test('signs in two mobile profiles and keeps vault sessions and lock settings de
      return route.fulfill({json:{token:identity.token}});
     }
     expect(incoming.headers().authorization).toBe('Bearer '+identity.token);
-    return route.fulfill({json:{id:identity.id,username:identity.login,name:identity.name,role:identity.role,household_id:'home',expires_at:Date.now()+30*86400000}});
+    return route.fulfill({json:{id:identity.id,username:identity.login,email:'private@example.com',name:identity.name,role:identity.role,household_id:'home',expires_at:Date.now()+30*86400000}});
    });
    const page=await context.newPage();
    await page.goto(origin+'/');
@@ -685,6 +688,19 @@ test('signs in two mobile profiles and keeps vault sessions and lock settings de
    await page.locator('#rfAccountPanel form').first().getByLabel('Heslo',{exact:true}).fill('test-cloud-password');
    await page.getByRole('button',{name:'Přihlásit',exact:true}).click();
    await expect.poll(()=>page.evaluate(()=>window.rfVaultState.read('rf-auth-v1'))).toBe(identity.token);
+   const banner=page.getByRole('banner');
+   await expect(banner.getByRole('button',{name:identity.login,exact:true})).toBeVisible();
+   await expect(banner.getByText('Cloud dostupný',{exact:true})).toBeVisible();
+   await expect(banner).not.toContainText('private@example.com');
+   await banner.getByRole('button',{name:identity.login,exact:true}).click();
+   await expect(page.getByRole('button',{name:'Zamknout trezor',exact:true})).toBeVisible();
+   await expect(page.getByRole('button',{name:'Odhlásit',exact:true})).toBeVisible();
+   await page.getByRole('button',{name:'Nastavení účtu',exact:true}).click();
+   await expect(page.getByLabel('Nick',{exact:true})).toHaveValue(identity.login);
+   await context.setOffline(true);
+   await expect(banner.getByText('Cloud nedostupný',{exact:true})).toBeVisible();
+   await expect(banner.getByRole('button',{name:identity.login,exact:true})).toBeVisible();
+   await context.setOffline(false);
    await page.getByRole('button',{name:'Nastavení',exact:true}).click();
    await page.getByText('Účet, synchronizace a úložiště',{exact:true}).click();
    const lock=page.getByLabel('Automatické zamykání');

@@ -41,7 +41,10 @@ for (const [source, target] of [
 writeFileSync('dist/api-config.js', "Object.defineProperty(window, 'rfApiOrigin', {value: "+JSON.stringify(apiOrigin)+"});\n");
 assets.push('api-config.js');
 
-const index = readFileSync('dist/index.html','utf8');
+const {version}=JSON.parse(readFileSync('package.json','utf8'));
+if(!/^\d+\.\d+\.\d+(?:[-+][a-z0-9.-]+)?$/i.test(version))throw Error('Neplatná verze aplikace.');
+const index = readFileSync('dist/index.html','utf8').replace('__APP_VERSION__',version);
+writeFileSync('dist/index.html',index);
 for (const match of index.matchAll(/\bsrc="([\w./-]+\?[^"]+)"/g)) {
  if (!assets.includes(match[1].split('?')[0])) throw Error('Chybí skript: '+match[1]);
  assets.push(match[1]);

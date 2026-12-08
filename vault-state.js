@@ -1,5 +1,5 @@
 // Async state persistence with serialized writes. Not a localStorage polyfill.
-const allowed=new Set(['rf1','rf-auth-v1','rf-sync-v1','rf-settings-v1','rf-receipt-sync-v1','rf-conflict-backup-v1']);
+const allowed=new Set(['rf1','rf-auth-v1','rf-auth-profile-v1','rf-sync-v1','rf-settings-v1','rf-receipt-sync-v1','rf-conflict-backup-v1']);
 export function createVaultState(store){
  let tail=Promise.resolve(),accepting=true;const failures=new Map();
  const check=id=>{if(!allowed.has(id))throw Error('Neznámý typ záznamu.');if(!accepting||!store.isUnlocked())throw Error('Trezor je zamčen.');};
