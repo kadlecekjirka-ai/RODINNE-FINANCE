@@ -491,3 +491,58 @@ test('opens the latest shared statement month and preserves a manual choice duri
  await openVault(page);
  await expect(month).toHaveValue('2027-01');
 });
+
+test('accepts a mobile camera JPEG with missing MIME and preserves it when OCR fails',async({browser})=>{
+ const profile=await browser.newContext({hasTouch:true,isMobile:true,viewport:{width:390,height:844}});
+ try{
+  const page=await profile.newPage();
+  await page.goto('/');
+  await openVault(page);
+  await page.getByRole('button',{name:'Účtenky',exact:true}).click();
+  const bytes=await page.evaluate(async()=>{
+   window.createImageBitmap=async()=>{throw Error('Bitmap decoder unavailable');};
+   window.Tesseract={createWorker:async()=>{throw Error('OCR unavailable');}};
+   const canvas=document.createElement('canvas');
+   return [...new Uint8Array(await (await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg'))).arrayBuffer())];
+  });
+  const camera=page.getByLabel('Vyfotit účtenku',{exact:true});
+  await expect(camera).toHaveAttribute('capture','environment');
+  await camera.setInputFiles({name:'camera.jpg',mimeType:'',buffer:Buffer.from(bytes)});
+  await expect(page.getByRole('status').filter({hasText:'Údaje můžeš zadat ručně'})).toBeVisible();
+  await page.evaluate(()=>{
+   receiptDraft.shop='Restaurace U lípy';receiptDraft.total=89;
+   receiptDraft.items=[{name:'Polévka',amount:89,qty:1,unit:'porce',cat:'Potraviny'}];
+   showReceiptReview();
+  });
+  await page.getByRole('button',{name:'Uložit účtenku',exact:true}).click();
+  await expect.poll(()=>page.evaluate(async()=>{
+   const state=await window.rfVaultState.read('rf1');
+   const receipt=state.receipts?.[0];
+   return receipt&&{shop:receipt.shop,type:(await window.rfVaultStore.readFile(receipt.id)).type};
+  })).toEqual({shop:'Restaurace U lípy',type:'image/jpeg'});
+ }finally{await profile.close();}
+});
+
+test('combines multiple supported photographs and lets the user adjust the crop',async({page})=>{
+ await page.goto('/');
+ await openVault(page);
+ await page.getByRole('button',{name:'Účtenky',exact:true}).click();
+ const files=await page.evaluate(async()=>{
+  window.Tesseract={createWorker:async()=>({
+   recognize:async()=>({data:{text:'',confidence:0}}),terminate:async()=>{},
+  })};
+  const canvas=document.createElement('canvas');
+  return Promise.all(['image/png','image/webp'].map(async type=>({
+   type,bytes:[...new Uint8Array(await (await new Promise(resolve=>canvas.toBlob(resolve,type))).arrayBuffer())],
+  })));
+ });
+ await page.getByLabel('Vybrat z galerie').setInputFiles(files.map(({type,bytes})=>({
+  name:'part.'+type.split('/')[1],mimeType:type,buffer:Buffer.from(bytes),
+ })));
+ await expect(page.getByRole('status').filter({hasText:'Údaje můžeš zadat ručně'})).toBeVisible();
+ await page.getByText('Oříznutí a části účtenky (2)',{exact:true}).click();
+ await expect(page.getByLabel('Náhled části 2')).toBeVisible();
+ await page.getByRole('button',{name:'Otočit o 90°'}).first().click();
+ await expect.poll(()=>page.evaluate(()=>receiptPhotos[0].crop.rotation)).toBe(90);
+ expect(await page.evaluate(()=>receiptSource.type)).toBe('image/jpeg');
+});

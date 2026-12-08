@@ -1,19 +1,247 @@
 async function compressReceipt(file){
  if(!file||!['image/jpeg','image/png','image/webp'].includes(file.type))return file;
- const bitmap=await createImageBitmap(file);
- try{const max=2400,scale=Math.min(1,max/Math.max(bitmap.width,bitmap.height)),canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(bitmap.width*scale));canvas.height=Math.max(1,Math.round(bitmap.height*scale));const ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.8));return blob&&blob.size<file.size?new File([blob],file.name.replace(/\.[^.]+$/,'')+'.jpg',{type:'image/jpeg'}):file;}finally{bitmap.close()}
+ try{
+  const canvas=await window.rfReceiptImages.imageCanvas(file,2400);
+  const blob=await window.rfReceiptImages.canvasJpeg(canvas);
+  return blob.size<file.size?new File([blob],file.name.replace(/\.[^.]+$/,'')+'.jpg',{type:'image/jpeg'}):file;
+ }catch{return file;}
 }
 
 let receiptDraft=null,receiptSource=null,receiptEditing=null,receiptHash='';
-window.rfReceiptBusy=()=>!!(receiptDraft||receiptSource||receiptEditing||window.rfReceiptReading||savingReceipt);window.rfSyncRender=()=>{if(!window.rfReceiptBusy())render()};function cancelReceiptReview(){receiptDraft=null;receiptSource=null;receiptEditing=null;receiptHash='';render()}
+window.rfReceiptBusy=()=>!!(receiptDraft||receiptSource||receiptEditing||window.rfReceiptReading||savingReceipt);window.rfSyncRender=()=>{if(!window.rfReceiptBusy())render()};function cancelReceiptReview(){receiptDraft=null;receiptSource=null;receiptEditing=null;receiptHash='';receiptPhotos=[];render()}
 function receiptVault(){const store=window.rfVaultStore;if(!store?.isUnlocked())throw Error('Trezor je zamčen.');return store}
 async function receiptFile(key,value){const store=receiptVault();return value===undefined?store.readFile(key):store.writeFile(key,value)}
-function receiptPage(){return '<section><h2>Účtenky</h2><label>Vyfotit účtenku</label><input type=file accept="image/*" capture="environment" onchange="readReceipt(this.files[0])"><label>Nahrát obrázek nebo PDF</label><input type=file accept="image/*,.pdf" onchange="readReceipt(this.files[0])"><p>V Lidl Plus sdílejte účtenku jako PDF nebo obrázek do nainstalované aplikace. Soubor můžete nahrát i zde.</p><div id="receiptStatus"></div><div id="receiptReview"></div></section><section><h2>Archiv a historie cen</h2><input placeholder="Výrobek, obchod, datum" oninput="receiptHistory(this.value)"><div id="receiptHistory">'+receiptHistoryHTML('')+'</div></section>'}
+function receiptPage(){
+ const formats='image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp';
+ return '<section><h2>Účtenky</h2>'+
+  '<label>Vyfotit účtenku<input type="file" accept="image/*" capture="environment" onchange="receiptPhotoInput(this)"></label>'+
+  '<label>Vybrat z galerie<input type="file" accept="'+formats+'" multiple onchange="receiptPhotoInput(this)"></label>'+
+  '<label>Nahrát PDF<input type="file" accept="application/pdf,.pdf" onchange="receiptPhotoInput(this)"></label>'+
+  '<p>V podporovaných aplikacích můžeš také zvolit Sdílet → Finance. Na iPhonu lze soubor otevřít z galerie nebo ze Souborů.</p>'+
+  '<div id="receiptStatus" role="status"></div><div id="receiptPhotos"></div>'+
+  (receiptPhotos.length?'<label>Vyfotit další část<input type="file" accept="image/*" capture="environment" onchange="receiptPhotoInput(this,true)"></label><label>Přidat části z galerie<input type="file" accept="'+formats+'" multiple onchange="receiptPhotoInput(this,true)"></label>':'')+
+  '<div id="receiptReview"></div></section><section><h2>Archiv a historie cen</h2>'+
+  '<input placeholder="Výrobek, obchod, datum" oninput="receiptHistory(this.value)"><div id="receiptHistory">'+receiptHistoryHTML('')+'</div></section>';
+}
 function receiptHistoryHTML(q){q=q.toLowerCase();return (db.receipts||[]).slice().reverse().filter(r=>JSON.stringify([r.shop,r.date,r.items]).toLowerCase().includes(q)).map(r=>'<details><summary>'+esc(r.date+' · '+r.shop)+' · '+money(r.total)+'</summary>'+r.items.map(i=>line(esc(i.name)+' · '+esc(i.qty+' '+i.unit),money(i.amount)+(i.qty>0?' / '+money(i.amount/i.qty)+' za '+esc(i.unit):''))).join('')+'<button onclick="openReceipt(\''+r.id+'\')">Originál</button> <button onclick="editReceipt(\''+r.id+'\')">Upravit</button> <button onclick="deleteReceipt(\''+r.id+'\')">Smazat</button> <button onclick="linkReceipt(\''+r.id+'\')">Párovat</button></details>').join('')||'<p>Žádné účtenky.</p>'}
 function receiptHistory(q){$('receiptHistory').innerHTML=receiptHistoryHTML(q)+priceHistory(q)}
 async function openReceipt(id){let f=await receiptFile(id);if(!f&&window.rfDownloadReceipt){try{f=await window.rfDownloadReceipt(id)}catch(e){return alert(e.message)}}if(!f)return alert('Originál není v tomto zařízení.');let u=URL.createObjectURL(f),a=document.createElement('a');a.href=u;a.download=f.name||'uctenka';a.click();setTimeout(()=>URL.revokeObjectURL(u),60000)}
-function receiptParse(text){let lines=text.split(/\r?\n/).map(x=>x.trim()).filter(Boolean),items=[],total=0,date='',shop=/\blidl\b/i.test(text)?'Lidl':/kaufland/i.test(text)?'Kaufland':'',pay=/\b(karta|visa|mastercard)\b/i.test(text)?'Kartou':/hotovost/i.test(text)?'Hotově':'Neznámá';let dm=text.match(/\b(\d{2})[./](\d{2})[./](\d{4}|\d{2})\b/);if(dm)date=(dm[3].length===2?'20':'')+dm[3]+'-'+dm[2]+'-'+dm[1];let stop=false;for(let l of lines){let t=l.match(/(?:celková zaplacená částka|k platbě|celkem k úhradě|celkem)\s*[: ]*\s*(\d[\d ]*[,.]\d{2})/i);if(t){total=Number(t[1].replace(/ /g,'').replace(',','.'));stop=true;continue}if(stop)continue;let q=l.match(/^(?:N\s+)?(\d+(?:[,.]\d+)?)\s*(ks|kg|l)\s*[x×]\s*(\d+[,.]\d{2})/i);if(q&&items.length){let i=items.at(-1);i.qty=Number(q[1].replace(',','.'));i.unit=q[2];continue}let m=l.match(/^(.+?)\s+(-?\d+[,.]\d{2})\s*[A-D]?\s*$/);if(m&&/[a-zá-ž]/i.test(m[1])&&!/^(PT:|DPH|Karta|N\s|VISA|Lidl|Napajedla)/i.test(m[1])){let name=m[1],cat=db.receiptRules?.[name.toLowerCase()]||(/prací|šampon|mýdlo|toalet|droger/i.test(name)?'Drogerie':/hračk/i.test(name)?'Děti':shop==='Lidl'||shop==='Kaufland'?'Potraviny':'K upřesnění');const suggestion=suggestVehicleSubcategory(name);if(suggestion&&cat==='K upřesnění')cat=automobileCategory;items.push({name,amount:Number(m[2].replace(',','.')),qty:1,unit:'ks',cat,...(cat===automobileCategory&&suggestion?{subcategory:suggestion}:{})})}}return {shop,date,total,pay,items}}
-async function readReceipt(f){if(!f||window.rfReceiptReading)return;if(f.size>10000000)return alert('Účtenka smí mít nejvýše 10 MB.');go('Účtenky');window.rfReceiptReading=true;receiptSource=f;receiptEditing=null;receiptHash='';let status=$('receiptStatus');status.textContent='Načítám účtenku…';try{receiptHash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await f.arrayBuffer())),b=>b.toString(16).padStart(2,'0')).join('');for(let old of db.receipts||[]){let hash=old.hash;if(!hash){let original=await receiptFile(old.id);if(original)hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await original.arrayBuffer())),b=>b.toString(16).padStart(2,'0')).join('')}if(hash===receiptHash){status.textContent='Totožný soubor již byl uložen.';receiptDraft=null;receiptSource=null;return}}let txt='';if(/pdf$/i.test(f.name)||f.type==='application/pdf'){let lib=await import('./vendor/pdf/pdf.min.mjs');lib.GlobalWorkerOptions.workerSrc='./vendor/pdf/pdf.worker.min.mjs';let doc=await lib.getDocument({data:new Uint8Array(await f.arrayBuffer()),isEvalSupported:false,cMapPacked:true,cMapUrl:new URL('vendor/pdf/cmaps/',location.href).href,standardFontDataUrl:new URL('vendor/pdf/standard_fonts/',location.href).href,wasmUrl:new URL('vendor/pdf/wasm/',location.href).href}).promise;try{if(doc.numPages>50)throw Error('Účtenka smí mít nejvýše 50 stran.');for(let n=1;n<=doc.numPages;n++){let pg=await doc.getPage(n),t=await pg.getTextContent(),g=[];for(let i of t.items){let row=g.find(x=>Math.abs(x.y-i.transform[5])<3);if(!row){row={y:i.transform[5],a:[]};g.push(row)}row.a.push(i)}txt+=g.sort((a,b)=>b.y-a.y).map(x=>x.a.sort((a,b)=>a.transform[4]-b.transform[4]).map(i=>i.str).join(' ')).join('\n')+'\n'}}finally{await doc.destroy()}}else{if(!window.Tesseract)await new Promise((ok,no)=>{let s=document.createElement('script');s.src='./vendor/ocr/tesseract.min.js';s.onload=ok;s.onerror=no;document.head.append(s)});let w=await Tesseract.createWorker('ces+eng',1,{workerPath:'./vendor/ocr/worker.min.js',workerBlobURL:false,corePath:new URL('vendor/ocr/tesseract-core-lstm.wasm.js',location.href).href,langPath:new URL('vendor/ocr/',location.href).href,cacheMethod:'none',logger:m=>{status.textContent='Rozpoznávání '+Math.round((m.progress||0)*100)+' %'}});try{txt=(await w.recognize(f)).data.text}finally{await w.terminate()}}receiptDraft=receiptParse(txt);status.textContent='Zkontroluj údaje a položky.';showReceiptReview()}catch(e){status.textContent='Načtení se nezdařilo: '+e.message;receiptDraft={shop:'',date:today(),total:0,pay:'Neznámá',items:[]};showReceiptReview()}finally{window.rfReceiptReading=false}}
+function receiptParse(text){
+ const result=window.rfReceiptParser.parseReceiptText(text);
+ for(const item of result.items){
+  const key=item.name.toLowerCase(),suggestion=suggestVehicleSubcategory(item.name);
+  item.cat=db.receiptRules?.[key]||(item.discount?'K upřesnění':suggestion?automobileCategory:
+   /prací|šampon|mýdlo|toalet|droger/i.test(item.name)?'Drogerie':
+   /hračk/i.test(item.name)?'Děti':
+   /^(Lidl|Kaufland|Albert|Penny|Tesco|Billa)$/.test(result.shop)?'Potraviny':'K upřesnění');
+  if(item.cat===automobileCategory&&suggestion)item.subcategory=suggestion;
+  if(item.discount){
+   const previous=result.items[result.items.indexOf(item)-1];
+   if(previous){item.cat=previous.cat;item.subcategory=previous.subcategory;item.vehicle=previous.vehicle;}
+   else item.uncertain=true;
+  }
+ }
+ return result;
+}
+const defaultReceipt=()=>({shop:'',date:today(),total:0,pay:'Neznámá',items:[]});
+
+async function receiptWorker(status){
+ if(!window.Tesseract)await new Promise((resolve,reject)=>{
+  const script=document.createElement('script');
+  script.src='./vendor/ocr/tesseract.min.js';script.onload=resolve;
+  script.onerror=()=>{script.remove();reject(Error('OCR knihovnu nelze načíst.'));};
+  document.head.append(script);
+ });
+ return Tesseract.createWorker('ces+eng',1,{
+  workerPath:'./vendor/ocr/worker.min.js',workerBlobURL:false,
+  corePath:new URL('vendor/ocr/tesseract-core-lstm.wasm.js',location.href).href,
+  langPath:new URL('vendor/ocr/',location.href).href,cacheMethod:'none',
+  logger:message=>status.textContent='Rozpoznávání '+Math.round((message.progress||0)*100)+' %',
+ });
+}
+
+async function receiptPdfText(file,status){
+ const lib=await import('./vendor/pdf/pdf.min.mjs');
+ lib.GlobalWorkerOptions.workerSrc='./vendor/pdf/pdf.worker.min.mjs';
+ const doc=await lib.getDocument({data:new Uint8Array(await file.arrayBuffer()),isEvalSupported:false,cMapPacked:true,
+  cMapUrl:new URL('vendor/pdf/cmaps/',location.href).href,standardFontDataUrl:new URL('vendor/pdf/standard_fonts/',location.href).href,
+  wasmUrl:new URL('vendor/pdf/wasm/',location.href).href}).promise;
+ let worker,text=[];
+ try{
+  if(doc.numPages>50)throw Error('Účtenka smí mít nejvýše 50 stran.');
+  for(let n=1;n<=doc.numPages;n++){
+   const page=await doc.getPage(n),content=await page.getTextContent(),rows=[];
+   for(const item of content.items){
+    if(!item.str?.trim())continue;
+    let row=rows.find(row=>Math.abs(row.y-item.transform[5])<3);
+    if(!row){row={y:item.transform[5],items:[]};rows.push(row);}
+    row.items.push(item);
+   }
+   if(rows.length){
+    text.push(rows.sort((a,b)=>b.y-a.y).map(row=>row.items.sort((a,b)=>a.transform[4]-b.transform[4]).map(item=>item.str).join(' ')).join('\n'));
+   }else{
+    worker??=await receiptWorker(status);
+    const original=page.getViewport({scale:1});
+    const viewport=page.getViewport({scale:Math.min(3,2400/Math.max(original.width,original.height))});
+    const canvas=document.createElement('canvas');
+    canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);
+    await page.render({canvas,viewport}).promise;
+    text.push((await worker.recognize(canvas)).data.text);
+   }
+  }
+  return text.join('\n');
+ }finally{
+  try{await worker?.terminate();}finally{await doc.destroy();}
+ }
+}
+const receiptDigest=async file=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer())),
+ byte=>byte.toString(16).padStart(2,'0')).join('');
+
+function receiptPhotoInput(input,append=false){
+ const files=[...input.files];input.value='';
+ if(files.length)void readReceipt(files,append);
+}
+
+function showReceiptPhotos(){
+ const panel=$('receiptPhotos');
+ if(!panel||!receiptPhotos.length)return;
+ panel.innerHTML='<details><summary>Oříznutí a části účtenky ('+receiptPhotos.length+')</summary>'+
+  '<p>Seřaď fotografie od horní části účtenky. U překrývajících se částí ořízni opakující se řádky.</p>'+
+  receiptPhotos.map((part,index)=>'<fieldset><legend>Část '+(index+1)+'</legend><div data-receipt-preview="'+index+'"></div>'+
+   [['top','Nahoře'],['right','Vpravo'],['bottom','Dole'],['left','Vlevo']].map(([key,label])=>
+    '<label>'+label+' <input type="range" min="0" max="45" value="'+(part.crop[key]||0)+'" oninput="adjustReceiptPhoto('+index+',\''+key+'\',Number(this.value))"></label>').join('')+
+   '<button type="button" onclick="adjustReceiptPhoto('+index+',\'rotation\')">Otočit o 90°</button> '+
+   (index?'<button type="button" onclick="moveReceiptPhoto('+index+')">Posunout nahoru</button> ':'')+
+   (receiptPhotos.length>1?'<button type="button" onclick="removeReceiptPhoto('+index+')">Odebrat část</button>':'')+'</fieldset>').join('')+
+  '<button type="button" onclick="recognizeReceiptPhotos()">Použít úpravy a znovu rozpoznat</button></details>';
+ receiptPhotos.forEach((_,index)=>previewReceiptPhoto(index));
+}
+function previewReceiptPhoto(index){
+ const part=receiptPhotos[index],target=$('receiptPhotos')?.querySelector('[data-receipt-preview="'+index+'"]');
+ if(!part?.canvas||!target)return;
+ const image=window.rfReceiptImages.prepareReceiptImage(part.canvas,part.crop);
+ const preview=document.createElement('canvas');
+ const scale=Math.min(1,240/image.width,380/image.height);
+ preview.width=Math.max(1,Math.round(image.width*scale));preview.height=Math.max(1,Math.round(image.height*scale));
+ preview.getContext('2d').drawImage(image,0,0,preview.width,preview.height);
+ preview.style.maxWidth='100%';
+ preview.setAttribute('aria-label','Náhled části '+(index+1));
+ target.replaceChildren(preview);
+}
+function adjustReceiptPhoto(index,key,value){
+ const part=receiptPhotos[index];
+ if(!part)return;
+ part.crop[key]=key==='rotation'?((part.crop.rotation||0)+90)%360:value;
+ previewReceiptPhoto(index);
+}
+function moveReceiptPhoto(index){
+ if(index<1||window.rfReceiptReading)return;
+ [receiptPhotos[index-1],receiptPhotos[index]]=[receiptPhotos[index],receiptPhotos[index-1]];
+ showReceiptPhotos();$('receiptPhotos').firstElementChild.open=true;
+}
+function removeReceiptPhoto(index){
+ if(receiptPhotos.length<2||window.rfReceiptReading)return;
+ receiptPhotos.splice(index,1);
+ showReceiptPhotos();$('receiptPhotos').firstElementChild.open=true;
+}
+let receiptPhotos=[];
+async function recognizeReceiptPhotos(){
+ if(!receiptPhotos.length||window.rfReceiptReading)return;
+ window.rfReceiptReading=true;
+ try{await processReceiptPhotos($('receiptStatus'));}
+ finally{window.rfReceiptReading=false;}
+}
+
+async function processReceiptPhotos(status){
+ const {prepareReceiptImage,combineReceiptImages}=window.rfReceiptImages;
+ const parts=receiptPhotos.filter(part=>part.canvas);
+ try{
+  if(receiptPhotos.length===1)receiptSource=receiptPhotos[0].file;
+  else if(parts.length===receiptPhotos.length)receiptSource=await combineReceiptImages(parts.map(part=>part.canvas));
+  else throw Error('Některou část nelze otevřít. Odeber ji nebo ji vyfoť znovu.');
+  if(!parts.length)throw Error('Fotografii nelze otevřít.');
+  receiptHash=await receiptDigest(receiptSource);
+  const worker=await receiptWorker(status);
+  const text=[];
+  let uncertain=false;
+  try{
+   for(const part of parts){
+    const prepared=prepareReceiptImage(part.canvas,part.crop,true);
+    let {data}=await worker.recognize(prepared);
+    if(!part.crop.rotation&&prepared.width>prepared.height*1.25&&data.confidence<55){
+     let best=data,bestAngle=0;
+     for(const rotation of [90,270]){
+      const candidate=(await worker.recognize(prepareReceiptImage(part.canvas,{...part.crop,rotation},true))).data;
+      if(candidate.confidence>best.confidence){best=candidate;bestAngle=rotation;}
+     }
+     if(bestAngle){part.crop.rotation=bestAngle;previewReceiptPhoto(receiptPhotos.indexOf(part));}
+     data=best;
+    }
+    uncertain||=data.confidence<65;
+    text.push(data.text);
+   }
+  }finally{await worker.terminate();}
+  if(!text.join('').trim())throw Error('Text se nepodařilo rozpoznat.');
+  applyReceiptText(text.join('\n'),status,uncertain);
+ }catch(error){showReceiptFallback(status,error);}
+}
+
+function applyReceiptText(text,status,uncertain=false){
+ receiptDraft=receiptParse(text);
+ if(uncertain)for(const item of receiptDraft.items)item.uncertain=true;
+ if(!receiptDraft.items.length)receiptDraft.date||=today();
+ status.textContent='Zkontroluj údaje a položky.';
+ showReceiptReview();
+}
+function showReceiptFallback(status,error){
+ status.textContent='Načtení textu se nezdařilo. Údaje můžeš zadat ručně. '+error.message;
+ receiptDraft??=defaultReceipt();
+ showReceiptReview();
+}
+
+async function readReceipt(input,append=false){
+ const files=Array.isArray(input)?input:[input];
+ if(!files[0]||window.rfReceiptReading||savingReceipt)return;
+ if(files.length+(append?receiptPhotos.length:0)>6)return alert('Použij nejvýše 6 fotografií.');
+ if(files.some(file=>file.size>30_000_000))return alert('Jeden soubor smí mít nejvýše 30 MB.');
+ window.rfReceiptReading=true;
+ try{
+  const typed=await Promise.all(files.map(async file=>{
+   const type=await window.rfReceiptImages.receiptFileType(file);
+   if(!type)throw Error('Vyber obrázek JPEG, PNG nebo WebP, případně PDF.');
+   if(type==='application/pdf'&&file.size>10_000_000)throw Error('PDF smí mít nejvýše 10 MB.');
+   return file.type===type?file:new File([file],file.name,{type});
+  }));
+  const pdf=typed.some(file=>file.type==='application/pdf');
+  if(pdf&&(append||typed.length!==1))throw Error('PDF otevři samostatně.');
+  if(append&&!receiptPhotos.length)append=false;
+  receiptEditing=null;
+  if(!append){receiptDraft=null;receiptSource=null;receiptHash='';receiptPhotos=[];}
+  go('Účtenky');
+  const status=$('receiptStatus');
+  status.textContent='Načítám účtenku…';
+  if(!append&&typed.length===1){
+   receiptSource=typed[0];
+   receiptHash=await receiptDigest(receiptSource);
+   if((db.receipts||[]).some(saved=>saved.hash===receiptHash||saved.sourceHash===receiptHash)){
+    status.textContent='Totožný soubor již byl uložen.';receiptSource=null;return;
+   }
+  }
+  if(pdf){
+   try{applyReceiptText(await receiptPdfText(receiptSource,status),status);}
+   catch(error){showReceiptFallback(status,error);}
+   return;
+  }
+  for(const file of typed){
+   let canvas;
+   try{canvas=await window.rfReceiptImages.imageCanvas(file);}catch{}
+   receiptPhotos.push({file,canvas,crop:{}});
+  }
+  showReceiptPhotos();
+  await processReceiptPhotos(status);
+ }catch(error){alert(error.message);}
+ finally{window.rfReceiptReading=false;}
+}
 function receiptMatches(){let r=receiptDraft;if(!r||r.pay==='Hotově')return [];return db.expenses.filter(e=>!e.receiptId&&Math.abs(e.amount-r.total)<.005&&Math.abs(new Date(e.date)-new Date(r.date))<=3*86400000)}
 function receiptItemCategory(select,index){
  const item=receiptDraft.items[index];
@@ -47,15 +275,20 @@ function receiptExpense(match,group,receipt,index){
   note:receipt.shop,type:defaultType(e.cat,e.subcategory),person:match?.person||'',
   bankCode:index?undefined:match?.bankCode,receiptId:receipt.id};
 }
-function showReceiptReview(){let r=receiptDraft,el=$('receiptReview');if(!el||!r)return;el.innerHTML='<label>Obchod</label><input id="rshop" value="'+esc(r.shop)+'" onchange="receiptDraft.shop=this.value"><label>Datum</label><input type=date value="'+esc(r.date)+'" onchange="receiptDraft.date=this.value;showReceiptReview()"><label>Celkem Kč</label><input type=number step=.01 value="'+esc(r.total)+'" onchange="receiptDraft.total=Number(this.value);showReceiptReview()"><select onchange="receiptDraft.pay=this.value;showReceiptReview()">'+opts(['Kartou','Hotově','Neznámá'],r.pay)+'</select>'+r.items.map((i,n)=>'<div style="border-top:1px solid #aaa"><input value="'+esc(i.name)+'" onchange="receiptDraft.items['+n+'].name=this.value"><label>Množství / jednotka</label><input type=number step=.001 value="'+esc(i.qty)+'" onchange="receiptDraft.items['+n+'].qty=Number(this.value)"><select onchange="receiptDraft.items['+n+'].unit=this.value">'+opts(['ks','kg','l'],i.unit)+'</select><label>Celková cena položky</label><input type=number step=.01 value="'+esc(i.amount)+'" onchange="receiptDraft.items['+n+'].amount=Number(this.value);showReceiptReview()"><select aria-label="Kategorie položky" onchange="receiptItemCategory(this,'+n+')">'+opts([...new Set([...db.categories,i.cat,'K upřesnění','Drogerie'])],i.cat)+'</select>'+vehicleEditor(i,'receiptVehicleChanged(this,'+n+')','receipt-'+n+'-')+'<button onclick="receiptDraft.items.splice('+n+',1);showReceiptReview()">Odebrat položku</button></div>').join('')+'<button onclick="receiptDraft.items.push({name:\'\',qty:1,unit:\'ks\',amount:0,cat:db.categories[0]});showReceiptReview()">+ Položka</button><p>Rozdíl: '+money(r.total-sum(r.items))+'</p><label>Zaúčtování</label><select id="rmatch"><option value="archive">Pouze archiv – čeká na bankovní výpis</option><option value="new">Nový výdaj (např. hotovost)</option>'+receiptMatches().map(e=>'<option value="'+esc(e.id)+'">'+esc(e.date+' '+e.note)+' · '+money(e.amount)+'</option>').join('')+'</select><button onclick="saveReceipt()">Uložit účtenku</button> <button onclick="cancelReceiptReview()">Zrušit kontrolu</button>'}
+function showReceiptReview(){let r=receiptDraft,el=$('receiptReview');if(!el||!r)return;el.innerHTML='<label>Obchod</label><input id="rshop" value="'+esc(r.shop)+'" onchange="receiptDraft.shop=this.value"><label>Datum</label><input type=date value="'+esc(r.date)+'" onchange="receiptDraft.date=this.value;showReceiptReview()"><label>Celkem Kč</label><input type=number step=.01 value="'+esc(r.total)+'" onchange="receiptDraft.total=Number(this.value);showReceiptReview()"><select onchange="receiptDraft.pay=this.value;showReceiptReview()">'+opts(['Kartou','Hotově','Neznámá'],r.pay)+'</select>'+(r.unread?.length?'<details><summary>Nepřiřazené řádky ('+r.unread.length+')</summary><pre style="white-space:pre-wrap">'+esc(r.unread.join('\n'))+'</pre></details>':'')+r.items.map((i,n)=>'<div style="border-top:1px solid #aaa">'+(i.uncertain?'<strong>Nejisté rozpoznání – zkontroluj položku</strong>':'')+
+ '<input aria-label="Název položky" value="'+esc(i.name)+'" onchange="receiptDraft.items['+n+'].name=this.value"><label>Množství / jednotka</label><input type=number step=.001 value="'+esc(i.qty)+'" onchange="receiptDraft.items['+n+'].qty=Number(this.value)"><select onchange="receiptDraft.items['+n+'].unit=this.value">'+opts(['ks','kg','g','l','ml','bal','porce'],i.unit)+'</select><label>Jednotková cena<input type=number step=.01 value="'+esc(i.unitPrice??'')+'" onchange="receiptDraft.items['+n+'].unitPrice=this.value?Number(this.value):undefined"></label><label>Celková cena položky</label><input type=number step=.01 value="'+esc(i.amount)+'" onchange="receiptDraft.items['+n+'].amount=Number(this.value);showReceiptReview()"><select aria-label="Kategorie položky" onchange="receiptItemCategory(this,'+n+')">'+opts([...new Set([...db.categories,i.cat,'K upřesnění','Drogerie'])],i.cat)+'</select>'+vehicleEditor(i,'receiptVehicleChanged(this,'+n+')','receipt-'+n+'-')+'<button onclick="receiptDraft.items.splice('+n+',1);showReceiptReview()">Odebrat položku</button></div>').join('')+'<button onclick="receiptDraft.items.push({name:\'\',qty:1,unit:\'ks\',amount:0,cat:db.categories[0]});showReceiptReview()">+ Položka</button><p>Rozdíl: '+money(r.total-sum(r.items))+'</p><label>Zaúčtování</label><select id="rmatch"><option value="archive">Pouze archiv – čeká na bankovní výpis</option><option value="new">Nový výdaj (např. hotovost)</option>'+receiptMatches().map(e=>'<option value="'+esc(e.id)+'">'+esc(e.date+' '+e.note)+' · '+money(e.amount)+'</option>').join('')+'</select><button onclick="saveReceipt()">Uložit účtenku</button> <button onclick="cancelReceiptReview()">Zrušit kontrolu</button>'}
 let savingReceipt=false;
 async function saveReceipt(){
- if(savingReceipt)return;
+ if(window.rfReceiptReading||savingReceipt)return;
  savingReceipt=true;
  try{await commitReceipt();}catch(error){alert('Účtenku se nepodařilo uložit: '+error.message);}
  finally{savingReceipt=false;}
 }
-async function commitReceipt(){let r=receiptDraft,mode=$('rmatch').value;if(receiptEditing)return saveReceiptEdit(r);if(!r.shop.trim()||!r.date||!(r.total>0)||!r.items.length||r.items.some(i=>!i.name.trim()||!Number.isFinite(i.amount)||!(i.qty>0))||Math.abs(r.total-sum(r.items))>.005)return alert('Zkontroluj údaje a součet položek.');if((db.receipts||[]).some(x=>x.date===r.date&&x.shop===r.shop&&x.total===r.total)&&!confirm('Podobná účtenka již existuje. Přesto uložit?'))return;let match=db.expenses.find(e=>e.id===mode);if(!['archive','new'].includes(mode)&&(!match||match.receiptId))return alert('Platba již není dostupná.');r.id=uid();r.hash=receiptHash;let file;try{if(receiptSource){file=await compressReceipt(receiptSource);r.hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer())),b=>b.toString(16).padStart(2,'0')).join('');if((db.receipts||[]).some(x=>x.hash===r.hash))return alert('Totožný soubor již byl uložen.');}}catch(e){return alert('Originál nelze uložit: '+e.message)}const priorDb=structuredClone(db);db.receipts??=[];db.receiptRules??={};r.link=mode==='archive'?'':match?.id||r.id;db.receipts.push(r);for(let i of r.items)Object.defineProperty(db.receiptRules,i.name.toLowerCase(),{value:i.cat,writable:true,configurable:true,enumerable:true});if(mode!=='archive'){
+async function commitReceipt(){let r=receiptDraft,mode=$('rmatch').value;if(receiptEditing)return saveReceiptEdit(r);if(!r.shop.trim()||!r.date||!(r.total>0)||!r.items.length||r.items.some(i=>!i.name.trim()||!Number.isFinite(i.amount)||!(i.qty>0))||Math.abs(r.total-sum(r.items))>.005)return alert('Zkontroluj údaje a součet položek.');if((db.receipts||[]).some(x=>x.date===r.date&&x.shop===r.shop&&x.total===r.total)&&!confirm('Podobná účtenka již existuje. Přesto uložit?'))return;let match=db.expenses.find(e=>e.id===mode);if(!['archive','new'].includes(mode)&&(!match||match.receiptId))return alert('Platba již není dostupná.');r.id=uid();r.hash=receiptHash;if(receiptHash)r.sourceHash=receiptHash;if(receiptPhotos.length>1){
+ if(receiptPhotos.some(part=>!part.canvas))return alert('Odeber části, které nelze otevřít, nebo je vyfoť znovu.');
+ receiptSource=await window.rfReceiptImages.combineReceiptImages(receiptPhotos.map(part=>part.canvas));
+ receiptHash=await receiptDigest(receiptSource);r.sourceHash=receiptHash;
+}let file;try{if(receiptSource){file=await compressReceipt(receiptSource);r.hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer())),b=>b.toString(16).padStart(2,'0')).join('');if((db.receipts||[]).some(x=>x.hash===r.hash||x.sourceHash===r.sourceHash&&!!r.sourceHash))return alert('Totožný soubor již byl uložen.');}}catch(e){return alert('Originál nelze uložit: '+e.message)}delete r.unread;const priorDb=structuredClone(db);db.receipts??=[];db.receiptRules??={};r.link=mode==='archive'?'':match?.id||r.id;db.receipts.push(r);for(let i of r.items)Object.defineProperty(db.receiptRules,i.name.toLowerCase(),{value:i.cat,writable:true,configurable:true,enumerable:true});if(mode!=='archive'){
  const groups=receiptExpenseGroups(r.items,match);
  if(groups.some(group=>group.amount<=0)){db=priorDb;return alert('Kategorie musí mít kladný součet.');}
  if(match)db.expenses=db.expenses.filter(e=>e.id!==match.id);
@@ -63,7 +296,7 @@ async function commitReceipt(){let r=receiptDraft,mode=$('rmatch').value;if(rece
   if(!db.categories.includes(group.cat))db.categories.push(group.cat);
   db.expenses.push(receiptExpense(match,group,r,index));
  });
-}try{await window.rfVaultState.write('rf1',db,r.id,file);}catch(error){db=priorDb;throw error;}receiptDraft=null;receiptSource=null;render()}
+}try{await window.rfVaultState.write('rf1',db,r.id,file);}catch(error){db=priorDb;throw error;}receiptDraft=null;receiptSource=null;receiptPhotos=[];render()}
 function editReceipt(id){let r=(db.receipts||[]).find(x=>x.id===id);if(!r)return;if(r.link)return alert('Zaúčtovanou účtenku nelze zatím měnit bez odpojení výdajů.');receiptEditing=id;receiptDraft=JSON.parse(JSON.stringify(r));receiptSource=null;showReceiptReview();$('receiptReview').scrollIntoView()}
 function saveReceiptEdit(r){if(!r.shop.trim()||!r.date||!(r.total>0)||!r.items.length||r.items.some(i=>!i.name.trim()||!Number.isFinite(i.amount)||!(i.qty>0))||Math.abs(r.total-sum(r.items))>.005)return alert('Zkontroluj údaje a součet.');db.receipts=db.receipts.map(x=>x.id===receiptEditing?r:x);receiptEditing=null;receiptDraft=null;save()}
 function deleteReceipt(id){let r=(db.receipts||[]).find(x=>x.id===id);if(!r||!confirm('Smazat účtenku? Související výdaje zůstanou zachovány.'))return;for(let e of db.expenses)if(e.receiptId===id)delete e.receiptId;db.receipts=db.receipts.filter(x=>x.id!==id);save();receiptVault().removeFile(id).catch(e=>alert('Místní kopii se nepodařilo odstranit: '+e.message))}
