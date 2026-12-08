@@ -24,6 +24,10 @@ test('encrypted IndexedDB survives restart; backup restores receipts without a s
  await state.write('rf1',value,receiptId,file);
  await state.write('rf-auth-v1','TEST PRIVATE SESSION');
  await state.write('rf-sync-v1',{household:'family',base:{}});
+ await assert.rejects(state.writeMany({rf1:{expenses:[]},'rf-sync-v1':null},JSON.stringify({expenses:[]})),/jiná karta/);
+ assert.deepEqual(await state.read('rf1'),value);
+ assert.deepEqual(await state.read('rf-sync-v1'),{household:'family',base:{}});
+
  const exportFile=await store.exportBackup();
  const serialized=await exportFile.text();
  assert.doesNotMatch(serialized,/TEST PRIVATE|receipt\.pdf|PDF CONTENT PRIVATE|biometric|rf-auth-v1/);

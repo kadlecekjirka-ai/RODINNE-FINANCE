@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import test from 'node:test';
 import worker from '../api-build/dist/worker.js';
+import {defaultCategories,initializeHousehold} from '../household-sync.js';
 
 function localDb(){
  const sql=new DatabaseSync(':memory:');
@@ -14,7 +15,11 @@ function localDb(){
  CREATE TABLE receipts(household_id TEXT,id TEXT,data TEXT,version INT,updated_by TEXT,deleted INT,updated_at TEXT,file_hash TEXT,storage_key TEXT,PRIMARY KEY(household_id,id));
  CREATE TABLE receipt_upload_reservations(household_id TEXT,id TEXT,bytes INT,created_at INT,PRIMARY KEY(household_id,id));
  CREATE TABLE expenses(household_id TEXT,id TEXT,data TEXT,version INT,updated_by TEXT,deleted INT,updated_at TEXT,PRIMARY KEY(household_id,id));
+ CREATE TABLE import_rules(household_id TEXT,id TEXT,data TEXT,version INT,deleted INT,PRIMARY KEY(household_id,id));
  `);
+ for(const table of ['categories','budgets','plans','shopping']){
+  sql.exec('CREATE TABLE '+table+'(household_id TEXT,id TEXT,data TEXT,version INT,deleted INT,PRIMARY KEY(household_id,id))');
+ }
  return {
   prepare(query){
    const statement=sql.prepare(query);
@@ -37,7 +42,7 @@ function localDb(){
  };
 }
 
-test('API auth, household scopes, optimistic sync and request size limits',async()=>{
+function fixture(){
  const origin='https://rf-preview.example';
  const env={AUTH_SECRET:'test-only-auth-secret-0123456789-abc',SETUP_SECRET:'test-only-setup-secret-0123456789-abc',APP_ORIGIN:origin,DB:localDb()};
  const objects=new Map();
@@ -51,17 +56,22 @@ test('API auth, household scopes, optimistic sync and request size limits',async
  const request=(path,{body,token,headers={}}={})=>worker.fetch(new Request('https://api-preview.example'+path,{
   method:body===undefined?'GET':'POST',
   headers:{Origin:origin,...(token?{Authorization:'Bearer '+token}:{}),...headers},
-  body:body===undefined?undefined:JSON.stringify(body),
+  body:body===undefined||body instanceof Blob?body:JSON.stringify(body),
  }),env);
- assert.equal((await request('/me')).status,401);
- assert.equal((await request('/login',{body:{...payload,name:'x'.repeat(8200)}})).status,413);
- assert.equal((await request('/',{headers:{Origin:'https://other.example'}})).status,403);
- assert.equal((await request('/setup',{body:{...payload,setup:env.SETUP_SECRET}})).status,201);
  const login=async details=>{
   const response=await request('/login',{body:details});
   assert.equal(response.status,200);
   return (await response.json()).token;
  };
+ return {env,objects,request,payload,login};
+}
+
+test('API auth, household scopes, optimistic sync and request size limits',async()=>{
+ const {env,objects,request,payload,login}=fixture();
+ assert.equal((await request('/me')).status,401);
+ assert.equal((await request('/login',{body:{...payload,name:'x'.repeat(8200)}})).status,413);
+ assert.equal((await request('/',{headers:{Origin:'https://other.example'}})).status,403);
+ assert.equal((await request('/setup',{body:{...payload,setup:env.SETUP_SECRET}})).status,201);
  const first=await login(payload),second=await login(payload);
  const account=await env.DB.prepare('SELECT password_hash,password_salt FROM users WHERE email=?').bind(payload.email).first();
  await env.DB.prepare('INSERT INTO users(id,email,name,password_hash,password_salt) VALUES(?,?,?,?,?)')
@@ -105,4 +115,66 @@ test('API auth, household scopes, optimistic sync and request size limits',async
  assert.equal((await request('/logout',{token:second,body:{}})).status,200);
  assert.equal((await request('/me',{token:second})).status,401);
  assert.equal((await request('/me',{token:first})).status,200);
+});
+
+test('first household transfer resumes after an acknowledged write is lost, then imports to a second phone',async()=>{
+ const {env,request,payload,login,objects}=fixture();
+ assert.equal((await request('/setup',{body:{...payload,setup:env.SETUP_SECRET}})).status,201);
+ const source=await login(payload),partner=await login(payload);
+ const first={id:crypto.randomUUID(),date:'2026-12-01',amount:157.39,note:'Test A',cat:'Potraviny',bankCode:'a'.repeat(64)};
+ const second={id:crypto.randomUUID(),date:'2026-12-02',amount:42.61,note:'Test B',cat:'Potraviny'};
+ const original=new File(['%PDF-1.4 example'],'uctenka.pdf',{type:'application/pdf'});
+ const receipt={id:crypto.randomUUID(),date:first.date,shop:'Test',total:157.39,items:[],
+  hash:Buffer.from(await crypto.subtle.digest('SHA-256',await original.arrayBuffer())).toString('hex')};
+ first.receiptId=receipt.id;
+ const empty={expenses:[],receipts:[],categories:defaultCategories,budgets:{},plans:[],shopping:[]};
+ const local={...empty,expenses:[first,second],receipts:[receipt],categories:[...defaultCategories,'Test vlastní'],
+  budgets:{Potraviny:5000},shopping:[{id:crypto.randomUUID(),name:'Test nákup'}],pdfSeen:['b'.repeat(64)]};
+ const sourceBefore=JSON.stringify(local);
+ const messages=[];
+ let abortFile=true;
+ const calls=[];
+ const transfer=(token,record,readFile,confirmTransfer)=>initializeHousehold({
+  local:record,readFile,assertCurrent:()=>{},status:message=>messages.push(message),confirmTransfer,
+  call:async(path,body)=>{
+   const response=await request(path,{body,token});
+   calls.push({path,write:body!==undefined});
+   if(!response.ok)throw Error('HTTP '+response.status);
+   if(path.startsWith('/receipt-file/')&&abortFile){abortFile=false;throw Error('Přerušené spojení po uložení');}
+   return response.json();
+  },
+ });
+ const readFile=async id=>id===receipt.id?original:null;
+ const cancelled=await transfer(source,local,readFile,()=>false);
+ assert.equal(cancelled,null);
+ assert.equal(calls.some(call=>call.write),false);
+ await assert.rejects(transfer(source,local,readFile),/Přerušené spojení/);
+ assert.equal(JSON.stringify(local),sourceBefore);
+ assert.equal(objects.size,1);
+ const resumed=await transfer(source,local,readFile);
+ assert.equal(resumed.count,2);
+ assert.match(resumed.total,/200,00/);
+ assert.equal(resumed.receiptCount,1);
+ assert(Object.values(resumed.receiptBase)[0].storage_key);
+ assert(messages.some(message=>message.includes('Ověřuji výdaje')));
+ assert.equal(objects.size,1);
+
+ const before=calls.length;
+ const downloaded=await transfer(partner,empty,async()=>assert.fail('The partner phone has no original files'));
+ assert.equal(calls.slice(before).some(call=>call.write),false);
+ assert.equal(downloaded.count,2);
+ assert.equal(downloaded.total,resumed.total);
+ assert.equal(downloaded.db.expenses.length,2);
+ assert.equal(downloaded.db.receipts[0].id,receipt.id);
+ assert.deepEqual(downloaded.db.budgets,local.budgets);
+ assert.deepEqual(downloaded.db.categories,local.categories);
+ assert.deepEqual(downloaded.db.shopping,local.shopping);
+ assert.deepEqual(downloaded.db.pdfSeen.sort(),['a'.repeat(64),'b'.repeat(64)]);
+ const remoteFile=await request('/receipt-file/'+receipt.id,{token:partner});
+ assert.equal(await remoteFile.text(),await original.text());
+
+ const beforeConflict=calls.length;
+ await assert.rejects(transfer(source,{...empty,expenses:[{...first,id:crypto.randomUUID()}]},async()=>null),/dva identifikátory/);
+ await assert.rejects(transfer(source,{...empty,expenses:[{...second,amount:99}]},async()=>null),/liší od cloudového/);
+ assert.equal(calls.slice(beforeConflict).some(call=>call.write),false);
 });

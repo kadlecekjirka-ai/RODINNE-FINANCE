@@ -80,6 +80,32 @@ export async function openVaultStore(){
   if(start!==epoch||!key)throw Error('Trezor byl zamčen.');
   await transaction('readwrite',s=>s.put(record,id));
  }
+ async function writeMany(values,expectedState){
+  if(!key||Object.hasOwn(values,'config'))throw Error('Trezor je zamčen.');
+  const start=epoch,k=key;
+  const stale=()=>{
+   const error=Error('Místní data změnila jiná karta. Otevřete aktuální stav v jedné kartě.');
+   error.name='VaultSnapshotChanged';
+   return error;
+  };
+  const old=await get('rf1');
+  if(!old||JSON.stringify(await vault.openJSON(k,'rf1',old))!==expectedState)throw stale();
+  const records=await Promise.all(Object.entries(values).map(async([id,value])=>[id,await vault.sealJSON(k,id,value)]));
+  if(start!==epoch||!key)throw Error('Trezor byl zamčen.');
+  let mismatch=false;
+  try{
+   await transaction('readwrite',store=>{
+    const current=store.get('rf1');
+    current.onsuccess=()=>{
+     if(current.result?.iv!==old.iv||current.result?.cipher!==old.cipher){
+      mismatch=true;store.transaction.abort();return;
+     }
+     for(const [id,record] of records)store.put(record,id);
+    };
+    return current;
+   });
+  }catch(error){throw mismatch?stale():error;}
+ }
  async function read(id){
   if(!key||id==='config')throw Error('Trezor je zamčen.');
   const start=epoch,k=key,record=await get(id);
@@ -165,5 +191,5 @@ export async function openVaultStore(){
   });
   key=restored.key;epoch++;
  }
- return {exportBackup,restoreBackup,fileUsage,enableBiometric,unlockBiometric,disableBiometric,hasBiometric:async()=>!!(await get('config'))?.biometric,writeFile,writeWithFile,readFile,removeFile,exists:async()=>!!await get('config'),setup,unlock,lock,write,read,isUnlocked:()=>!!key,close(){lock();db.close()}};
+ return {exportBackup,restoreBackup,fileUsage,enableBiometric,unlockBiometric,disableBiometric,hasBiometric:async()=>!!(await get('config'))?.biometric,writeFile,writeWithFile,readFile,removeFile,exists:async()=>!!await get('config'),setup,unlock,lock,write,writeMany,read,isUnlocked:()=>!!key,close(){lock();db.close()}};
 }

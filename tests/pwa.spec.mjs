@@ -259,3 +259,55 @@ test('automatically saves an economical receipt image without a quality selector
  });
  expect(saved).toEqual({type:'image/jpeg',width:2400,smaller:true,hasQualityOption:false,pdfUnchanged:true});
 });
+
+test('activates household sync with a local expense and verifies it before enabling sync',async({page,context})=>{
+ const origin='http://127.0.0.1:8415';
+ await context.route('**/api-config.js',route=>route.fulfill({
+  contentType:'text/javascript',body:"Object.defineProperty(window,'rfApiOrigin',{value:'"+origin+"'});",
+ }));
+ const expenses=[],settings={};
+ const transfers=[];
+ await context.route(url=>url.origin===origin&&(url.pathname==='/me'||url.pathname.startsWith('/sync/')),async route=>{
+  const headers={'access-control-allow-origin':'*','access-control-allow-methods':'GET, POST, OPTIONS',
+   'access-control-allow-headers':'authorization, content-type'};
+  const request=route.request(),path=new URL(request.url()).pathname;
+  if(request.method()==='OPTIONS')return route.fulfill({status:204,headers});
+  const body=request.method()==='POST'?request.postDataJSON():null;
+  if(body)transfers.push(path);
+  let json;
+  if(path==='/me')json={household_id:'family',name:'Test'};
+  else if(path==='/sync/expenses'){
+   if(body){expenses.push({id:body.id,data:body.data,version:1,deleted:0});json={version:1};}else json=expenses;
+  }else if(path==='/sync/settings'){
+   if(body){settings[body.entity]={data:JSON.stringify(body.data),version:1};json={version:1};}else json=settings;
+  }else if(path==='/sync/import-seen'||path==='/sync/receipts')json=[];
+  else return route.fulfill({status:404,headers});
+  return route.fulfill({json,headers});
+ });
+ await page.goto('/');
+ await openVault(page);
+ await page.evaluate(async()=>{
+  await window.rfVaultState.write('rf-auth-v1','test-session');
+  db.expenses=[{id:crypto.randomUUID(),date:'2026-12-01',amount:189.75,cat:'Potraviny',note:'Místní výdaj'}];
+  await save();
+ });
+ await page.reload();
+ await openVault(page);
+ await page.getByRole('button',{name:'Nastavení',exact:true}).click();
+ await page.getByText('Účet, synchronizace a úložiště',{exact:true}).click();
+ page.once('dialog',async dialog=>{
+  expect(dialog.message()).toMatch(/V telefonu: 1.*V cloudu: 0/s);
+  await dialog.accept();
+ });
+ await page.getByRole('button',{name:'Zapnout / synchronizovat výdaje'}).click();
+ await expect(page.getByText(/Ověřeno: 1 výdajů.*189,75/)).toBeVisible();
+ expect(transfers.filter(path=>path==='/sync/expenses')).toHaveLength(1);
+ const committed=await page.evaluate(async()=>{
+  const keys=['rf-sync-v1','rf-settings-v1','rf-receipt-sync-v1'];
+  const settings=await Promise.all(keys.map(id=>window.rfVaultState.read(id)));
+  return {settings:settings.map(item=>item.household),expenses:(await window.rfVaultState.read('rf1')).expenses};
+ });
+ expect(committed.settings).toEqual(['family','family','family']);
+ expect(committed.expenses).toHaveLength(1);
+ expect(committed.expenses[0].note).toBe('Místní výdaj');
+});
