@@ -548,3 +548,64 @@ test('combines multiple supported photographs and lets the user adjust the crop'
  await expect.poll(()=>page.evaluate(()=>receiptPhotos[0].crop.rotation)).toBe(90);
  expect(await page.evaluate(()=>receiptSource.type)).toBe('image/jpeg');
 });
+
+test('opens all expense types from the graph and updates totals after editing a type',async({page})=>{
+ await page.goto('/');
+ await openVault(page);
+ await page.evaluate(async()=>{
+  db.expenses=[
+   {id:'a',date:'2026-11-02',amount:150,note:'Nafta',cat:'Automobily',type:types[1],person:'Jiří',receiptId:'r'},
+   {id:'b',date:'2026-11-03',amount:50,note:'Pečivo',cat:'Potraviny',type:types[1],person:'Partnerka'},
+   {id:'c',date:'2026-12-01',amount:900,note:'Jiný měsíc',cat:'Automobily',type:types[1],person:'Jiří'},
+  ];
+  db.receipts=[{id:'r',shop:'Čerpací stanice',date:'2026-11-02',total:150,items:[{name:'Nafta na účtence',amount:150}]}];
+  await save();
+ });
+ await page.getByLabel('Měsíc',{exact:true}).fill('2026-11');
+ const section=page.locator('#expenseTypes'),panel=section.locator('#typeBreakdown');
+ const graph=section.locator('svg.breakdown-ring');
+ const names=await page.evaluate(()=>types);
+ await expect(graph.getByRole('button')).toHaveCount(6);
+ for(const name of names){
+  await graph.getByRole('button',{name:name+' v grafu',exact:true}).press('Enter');
+  await expect(panel.getByRole('heading',{name,exact:true})).toBeVisible();
+ }
+ await graph.getByRole('button',{name:names[1]+' v grafu',exact:true}).press('Space');
+ const transactions=panel.locator('[data-breakdown-action="detail"]');
+ await expect(panel.locator('#typeBreakdownTotal')).toHaveText(/200,00.*2 transakcí/);
+ await expect(transactions.first()).toHaveText(/2026-11-03.*Pečivo.*Potraviny.*Partnerka.*50,00/);
+ await panel.getByLabel('Řazení transakcí').selectOption('largest');
+ await expect(transactions.first()).toHaveText(/2026-11-02.*Nafta.*Automobily.*Jiří.*150,00/);
+ await panel.getByRole('button',{name:/^Automobily/}).click();
+ await expect(transactions).toHaveCount(1);
+ await transactions.first().click();
+ await panel.getByRole('button',{name:'Zobrazit účtenku'}).click();
+ await expect(panel.getByText('Nafta na účtence')).toBeVisible();
+ await panel.getByRole('button',{name:'Upravit výdaj'}).click();
+ await page.locator('select[name="type"]').selectOption(names[0]);
+ await page.getByRole('button',{name:'Uložit',exact:true}).click();
+ await expect(page.getByLabel('Měsíc',{exact:true})).toHaveValue('2026-11');
+ await expect(panel.getByRole('heading',{name:names[1]+' · Automobily',exact:true})).toBeVisible();
+ await expect(panel.getByLabel('Řazení transakcí')).toHaveValue('largest');
+ await expect(transactions).toHaveCount(0);
+ await expect(section.locator('button[data-breakdown-action="category"]').nth(0)).toHaveText(/150,00/);
+ await expect(section.locator('button[data-breakdown-action="category"]').nth(1)).toHaveText(/50,00/);
+});
+
+test('opens expense types from the list and the chart on a touch-sized phone',async({browser})=>{
+ const context=await browser.newContext({viewport:{width:360,height:800},isMobile:true,hasTouch:true});
+ try{
+  const page=await context.newPage();
+  await page.goto('http://127.0.0.1:8415/');
+  await openVault(page);
+  const section=page.locator('#expenseTypes'),panel=section.locator('#typeBreakdown');
+  const list=section.locator('button[data-breakdown-action="category"]');
+  await expect(list).toHaveCount(6);
+  await list.nth(1).tap();
+  await expect(panel.getByRole('heading',{name:'Pravidelné variabilní',exact:true})).toBeVisible();
+  await section.locator('.breakdown-marker').first().tap();
+  await expect(panel.getByRole('heading',{name:'Pravidelné fixní',exact:true})).toBeVisible();
+  await expect(panel.getByText('V tomto období nejsou žádné výdaje.')).toBeVisible();
+  expect(await section.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+ }finally{await context.close();}
+});
