@@ -12,9 +12,21 @@ export function statementMonth(lines){
   &&Number(last)===new Date(Date.UTC(Number(year),Number(month),0)).getUTCDate()?value:'';
 }
 
-export function overviewMonth(members,months,latestExpenseMonth,currentMonth){
+export function historicBankMonths(...lists){
+ const months=new Map();
+ for(const entry of lists.flat()){
+  if(!/^(?:[a-f0-9]{64}|\d{9,14}|CS:.+)$/i.test(entry?.bankCode||''))continue;
+  const month=entry.date?.slice(0,7);
+  if(!isStatementMonth(month))continue;
+  if(!months.has(month))months.set(month,new Set());
+  if(entry.person?.trim())months.get(month).add(entry.person.trim());
+ }
+ return months;
+}
+
+export function overviewMonth(members,months,latestExpenseMonth,currentMonth,history=new Map()){
  const ids=new Set(members.map(member=>member.id));
  const known=Object.keys(months).filter(month=>isStatementMonth(month)&&months[month].some(id=>ids.has(id))).sort().reverse();
  const complete=ids.size>=2?known.find(month=>[...ids].every(id=>months[month].includes(id))):undefined;
- return complete||known[0]||latestExpenseMonth||currentMonth;
+ return complete||known[0]||[...history.keys()].sort().at(-1)||latestExpenseMonth||currentMonth;
 }

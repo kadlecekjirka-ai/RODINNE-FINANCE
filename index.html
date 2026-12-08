@@ -29,11 +29,15 @@ body.rf-settings #rfAccountPanel [data-account-management]:not([hidden]){display
 #main.overview .breakdown-ring{width:min(100%,132px);margin:2px auto 6px}
 #main.overview .breakdown-list button{margin:2px 0;padding:5px 8px;min-height:44px}
 #main.overview .breakdown-list .line{margin:0}
-.overview-controls{display:flex;flex-wrap:wrap;gap:6px;align-items:end}
-.overview-controls label{flex:1;min-width:105px;font-size:13px}
-.overview-controls input,.overview-controls select{margin:2px 0 0;min-height:42px}
-.overview-controls button{min-height:42px}
-#statementStatus{font-size:13px;line-height:1.45;margin:6px 0 0}
+#main.overview{padding-top:6px}
+#main.overview .overview-period{padding:7px 10px}
+.overview-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:3px}
+#main.overview .overview-heading h2{margin:0;font-size:16px}
+.overview-heading button{padding:5px 8px;min-height:36px;font-size:13px}
+.overview-controls{display:flex;flex-wrap:wrap;gap:4px 6px;align-items:end}
+.overview-controls label{flex:1;min-width:74px;font-size:12px}
+.overview-controls input,.overview-controls select{margin:2px 0 0;min-height:38px;padding:4px 6px}
+#statementStatus{font-size:12px;line-height:1.35;margin:5px 0 0}
 </style><header><b>RODINNÉ FINANCE · 1.8.5</b><div id="rfAccess"><div id="rfAccount"></div></div></header><div id="rfAccessPanel"></div><nav id="nav"></nav><main id="main"></main><aside id="rfAdvanced" hidden><details><summary>Účet, synchronizace a úložiště</summary><div id="rfAdvancedControls"></div></details></aside><script type="application/rf-deferred" src="expense-drilldown.js"></script><script type="application/rf-deferred">
 const $=s=>document.getElementById(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),money=n=>typeof n==='number'&&Number.isFinite(n)?n.toLocaleString('cs-CZ',{style:'currency',currency:'CZK'}):'—',today=()=>new Date().toLocaleDateString('sv-SE'),uid=()=>crypto.randomUUID(),types=['Pravidelné fixní','Pravidelné variabilní','Nepravidelné plánované','Jednorázové','Mimořádné','Majetkové investice'];let db=window.rfInitialData||{expenses:[],categories:[...window.rfHouseholdSync.defaultCategories],plans:[],shopping:[],budgets:{},dark:false};if(db.ownAccounts)delete db.ownAccounts;let page='Přehled',period='Měsíc',anchor=today(),edit=null;async function save(){try{await window.rfVaultState.write('rf1',db);render()}catch(e){alert('Zápis selhal: '+e.message);throw e}}function go(p){page=p;edit=null;drillEdit=false;render()}function opts(a,v){return a.map(x=>'<option '+(x===v?'selected':'')+'>'+esc(x)+'</option>').join('')}function sum(a){return a.reduce((s,e)=>s+e.amount,0)}function line(a,b){return '<div class=line><span>'+a+'</span><b>'+b+'</b></div>'}function bar(n){return '<div class=bar><i style="width:'+Math.min(100,n)+'%"></i></div>'}function form(e){e.preventDefault();return Object.fromEntries(new FormData(e.target))}let sharedBankStatement=null,sharedBankImporting=false;
 async function importSharedBankStatement(){
@@ -150,6 +154,9 @@ function observedStatements(){
  }
  return {members:state.members,months};
 }
+function historicalOverviewMonths(){
+ return window.rfStatementMonths.historicBankMonths(db.expenses,db.transfers||[]);
+}
 function statementStatusText(){
  if(period!=='Měsíc')return '';
  const {members,months}=observedStatements();
@@ -157,28 +164,54 @@ function statementStatusText(){
  const pending=(db.pendingStatementMonths||[]).some(record=>record.month===month&&record.household===db.statementMonths?.household&&record.user===db.statementMonths?.user);
  const complete=members.length>=2&&members.every(member=>imported.has(member.id));
  const details=members.map(member=>member.name+(imported.has(member.id)?' · importováno':' · čeká na výpis')).join(' / ');
- return (complete?'':'Neúplné údaje. ')+(details||'Společný import výpisů zatím není ověřený.')+(pending?' Čeká na synchronizaci.':'');
+ const history=imported.size?undefined:historicalOverviewMonths().get(month);
+ const historyText=history?' Starší bankovní transakce'+(history.size?' ('+[...history].join(', ')+')':'')+' · období výpisu neověřeno.':'';
+ return (complete?'':'Neúplné údaje. ')+(details||'Společný import výpisů zatím není ověřený.')+historyText+(pending?' Čeká na synchronizaci.':'');
 }
+const overviewMonthLabels=Array.from({length:12},(_,index)=>
+ new Intl.DateTimeFormat('cs-CZ',{month:'long'}).format(new Date(2026,index,1)));
 function overviewControls(){
- return '<section class="hero"><h2>Přehled výdajů</h2><div class="overview-controls"><label>Období<select onchange="manualOverviewPeriod=true;period=this.value;render()">'+
-  opts(['Den','Měsíc','Rok','Vše'],period)+'</select></label>'+
-  (period==='Vše'?'':'<label>'+({Den:'Datum',Měsíc:'Měsíc',Rok:'Rok'})[period]+'<input type="'+(period==='Měsíc'?'month':period==='Rok'?'number':'date')+'" '+
-  (period==='Rok'?'min="1900" max="9999" ':'')+'value="'+anchor.slice(0,period==='Měsíc'?7:period==='Rok'?4:10)+'" onchange="selectOverviewDate(this.value)"></label>')+
-  '<button onclick="go(\'Výdaje\')">+ Výdaj</button></div><p id="statementStatus" aria-live="polite" '+(period==='Měsíc'?'':'hidden')+'>'+esc(statementStatusText())+'</p></section>';
+ const year=anchor.slice(0,4),month=anchor.slice(0,7);
+ const monthly=period==='Měsíc';
+ const minYear=Math.min(1900,Number(year)),maxYear=Math.max(Number(year),Number(today().slice(0,4))+10);
+ const years=Array.from({length:maxYear-minYear+1},(_,index)=>String(maxYear-index));
+ const yearSelect='<label>Rok<select id="overviewYear" onchange="selectOverviewYear(this.value)">'+opts(years,year)+'</select></label>';
+ const calendar=monthly?'<label>Měsíc<select id="overviewMonth" onchange="selectOverviewDate(this.value,this.id)">'+
+  choiceOptions(overviewMonthLabels.map((label,index)=>[year+'-'+String(index+1).padStart(2,'0'),label]),month)+'</select></label>'+yearSelect:
+  period==='Rok'?yearSelect:period==='Den'?'<label>Datum<input id="overviewDate" type="date" value="'+esc(anchor)+'" onchange="selectOverviewDate(this.value,this.id)"></label>':'';
+ return '<section class="hero overview-period"><div class="overview-heading"><h2>Přehled výdajů</h2>'+
+  '<button onclick="go(\'Výdaje\')">+ Výdaj</button></div><div class="overview-controls" onwheel="scrollOverviewPicker(event)">'+
+  '<label>Období<select id="overviewPeriod" onchange="manualOverviewPeriod=true;period=this.value;render();$(this.id)?.focus()">'+
+  opts(['Den','Měsíc','Rok','Vše'],period)+'</select></label>'+calendar+
+  '</div><p id="statementStatus" aria-live="polite" '+(monthly?'':'hidden')+'>'+esc(statementStatusText())+'</p></section>';
 }
-function selectOverviewDate(value){
- if(!value||(period==='Rok'&&!/^\d{4}$/.test(value)))return;
+function scrollOverviewPicker(event){
+ const select=event.target.closest('select');
+ if(!select||document.activeElement!==select||!event.deltaY)return;
+ const next=select.selectedIndex+Math.sign(event.deltaY);
+ if(next<0||next>=select.options.length)return;
+ event.preventDefault();
+ select.selectedIndex=next;
+ select.dispatchEvent(new Event('change',{bubbles:true}));
+}
+function selectOverviewYear(year){
+ if(!/^\d{4}$/.test(year))return;
+ selectOverviewDate(period==='Měsíc'?year+anchor.slice(4,7):year,'overviewYear');
+}
+function selectOverviewDate(value,focusId){
+ if(!value)return;
  manualOverviewPeriod=true;
  anchor=value+(period==='Měsíc'?'-01':period==='Rok'?'-01-01':'');
  render();
+ if(focusId)$(focusId)?.focus();
 }
 function automaticOverviewMonth(){
  const {members,months}=observedStatements();
  const newest=db.expenses.reduce((month,expense)=>{
   const candidate=expense.date?.slice(0,7);
-  return window.rfStatementMonths.isStatementMonth(candidate)&&candidate>month?candidate:month;
+  return /^\d{4}-(0[1-9]|1[0-2])$/.test(candidate||'')&&candidate>month?candidate:month;
  },'');
- return window.rfStatementMonths.overviewMonth(members,months,newest,today().slice(0,7));
+ return window.rfStatementMonths.overviewMonth(members,months,newest,today().slice(0,7),historicalOverviewMonths());
 }
 function render(){const vehicleAnalysis=$('vehicleAnalysis');if(vehicleAnalysis)vehiclePeriods.expanded=vehicleAnalysis.open;$('main').classList.toggle('overview',page==='Přehled');if(page==='Přehled'&&!manualOverviewPeriod)anchor=automaticOverviewMonth()+'-01';if(!db.categories.includes(automobileCategory))db.categories.push(automobileCategory);document.body.classList.toggle('dark',db.dark);$('nav').innerHTML=['Přehled','Výdaje','Účtenky','Nákupy','Plánování','Nastavení'].map((p,i)=>'<button class="'+(page===p?'active':'')+'" onclick="go(this.textContent)">'+svgIcon(['pie','wallet','bag','cart','calendar','settings'][i])+p+'</button>').join('');let h='';if(page==='Přehled'){let a=db.expenses.filter(e=>period==='Vše'||e.date.startsWith(anchor.slice(0,period==='Den'?10:period==='Měsíc'?7:4)));h=overviewControls()+'<section id="expenseStructure" onclick="handleExpenseBreakdown(event)" onkeydown="handleExpenseBreakdown(event)"><h2>Struktura výdajů</h2>'+interactiveExpenseChart(a)+'<div id="expenseBreakdown">'+expenseBreakdown(a)+'</div></section>'+typeSummary(a)+'<section><h2>Měsíční vývoj</h2>';let m=Array.from({length:12},(_,i)=>sum(db.expenses.filter(e=>e.date.startsWith(anchor.slice(0,4)+'-'+String(i+1).padStart(2,'0')))));h+=m.map((n,i)=>line((i+1)+'. měsíc',money(n))+bar(n/Math.max(1,...m)*100)).join('')+'</section><section><h2>Rozpočty</h2>'+Object.entries(db.budgets).map(([c,b])=>{let n=sum(db.expenses.filter(e=>e.cat===c&&e.date.startsWith(today().slice(0,7))));return line(esc(c),money(n)+' / '+money(b)+(n>b?' ⚠':''))}).join('')+'</section>'}if(page==='Výdaje'){let x=db.expenses.find(e=>e.id===edit)||{};h='<section><h2>Výdaj</h2><form onsubmit="expense(event)">Částka<input name=amount type=number min=.01 step=.01 required value="'+esc(x.amount||'')+'">Datum<input name=date type=date required value="'+esc(x.date||today())+'">Kategorie<select name=cat onchange="expenseCategoryChange(this)">'+opts(db.categories,x.cat)+'</select>'+vehicleEditor(x)+'<label>Poznámka<input name=note value="'+esc(x.note)+'"></label>'+expenseNoteBuilder()+'Typ<select name=type>'+opts(types,x.type||defaultType(x.cat||db.categories[0],x.subcategory))+'</select>Člen domácnosti<input name=person value="'+esc(x.person)+'"><button>Uložit</button>'+(drillEdit?'<button type="button" onclick="cancelDrillEdit()">Zrušit a zpět do přehledu</button>':'')+'</form></section><section>'+expenseHistory()+'</section>'}if(page==='Nákupy')h='<section><h2>Nákupní seznam</h2><form onsubmit="shop(event)"><input name=name required placeholder="Potravina"><input name=qty placeholder="Množství"><button>Přidat</button></form>'+db.shopping.map(e=>line('<label><input style="width:auto" type=checkbox '+(e.done?'checked':'')+' onchange="toggle(\''+e.id+'\')">'+esc(e.name+' '+e.qty)+'</label>','<button onclick="remove(\'shopping\',\''+e.id+'\')">×</button>')).join('')+'</section>';if(page==='Plánování')h='<section><h2>Interní převody a rezervy</h2>'+ (db.transfers||[]).map(e=>line(esc(e.date+' '+e.note),money(e.amount))).join('')+'<h2>Plánované platby</h2><form onsubmit="plan(event)"><input name=name required placeholder="Název"><input name=amount type=number min=.01 step=.01 required placeholder="Kč"><select name=interval>'+opts(['Měsíčně','Čtvrtletně','Pololetně','Ročně','Sezónně'])+'</select><input name=date type=date required value="'+today()+'"><select name=cat>'+opts(db.categories)+'</select><button>Přidat</button></form><h3>Měsíční rezerva '+money(db.plans.reduce((s,e)=>s+e.amount/factor(e.interval),0))+'</h3>'+db.plans.map(e=>line(esc(e.name+' '+e.date),money(e.amount)+' <button onclick="pay(\''+e.id+'\')">Zaplaceno</button> <button onclick="remove(\'plans\',\''+e.id+'\')">×</button>')).join('')+'</section>';if(page==='Účtenky')h=receiptPage();if(page==='Nastavení')h='<section><h2>Import a záloha</h2><h3 id="bankStatement">PDF Raiffeisenbank / George</h3><label>Člen domácnosti</label><select id=pdfPerson><option>Manžel</option><option>Manželka</option><option>Společné</option></select><label>Označení účtu</label><input id=pdfAccount placeholder="Např. RB – osobní (bez čísla účtu)"><p>Vyber jeden nebo více výpisů. Zpracování probíhá v prohlížeči.</p><input type=file accept=".pdf" multiple onchange="importPDF(this.files)">'+(sharedBankStatement?'<div id="sharedBankFile"><p>Sdílený bankovní výpis je připravený. Vyber člena domácnosti a zadej označení účtu.</p><button id="sharedBankImport" type="button" onclick="importSharedBankStatement()">Načíst sdílený výpis</button></div>':'')+'<div id=pdfPreview></div><p>CSV: datum;částka;kategorie;poznámka. Datum RRRR-MM-DD.</p><select id=sign><option value="-">Záporné částky jsou výdaje</option><option value="+">Kladné částky jsou výdaje</option></select><input type=file accept=".csv" onchange="importCSV(this.files[0])"><button onclick="exportCSV()">Export CSV</button> <button onclick="download(\'finance.json\',JSON.stringify(db))">Záloha JSON</button><p>Obnovit zálohu (nahradí data)</p><input type=file accept=".json" onchange="restore(this.files[0])"><button onclick="db.dark=!db.dark;save()">Přepnout motiv</button><p>Stav rodinného sdílení najdeš v záhlaví aplikace.</p></section>'+''+'<section><h2>Kategorie výdajů</h2><p>Správa názvů a typů výdajů.</p><form onsubmit="category(event)"><input name=cat required placeholder="Nová kategorie"><button>Přidat</button></form>'+categoryManager()+typeSettings()+'</section><section style="border-top:4px solid var(--accent)"><h2>Měsíční limity a rozpočty</h2><p>Nastavené limity jednotlivých kategorií. Částka 0 limit odstraní.</p>'+Object.entries(db.budgets).map(([c,n])=>line(esc(c),money(n))).join('')+'<form onsubmit="budget(event)"><select name=cat>'+opts(db.categories)+'</select><input name=amount type=number min=0 required placeholder="Měsíční limit"><button>Uložit limit</button></form></section>';$('main').innerHTML=h}
 function expenseNoteBuilder(){

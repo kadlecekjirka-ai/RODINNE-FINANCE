@@ -295,7 +295,7 @@ test('compares monthly and annual operating costs without including vehicle purc
   await save();
  });
  await expect(page.locator('.vehicle-stats')).toHaveCount(0);
- await page.getByLabel('Měsíc',{exact:true}).fill('2026-12');
+ await page.getByLabel('Měsíc',{exact:true}).selectOption('2026-12');
  await page.locator('#expenseStructure button[data-breakdown-action="category"]').filter({hasText:'Automobily'}).click();
  const panel=page.locator('#expenseBreakdown');
  await expect(panel.locator('#expenseBreakdownTotal')).toHaveText(/20\s155,00.*3 transakcí/);
@@ -505,7 +505,7 @@ test('opens the latest shared statement month and preserves a manual choice duri
  const month=page.getByLabel('Měsíc',{exact:true});
  await expect(month).toHaveValue('2026-11');
  await expect(page.locator('#statementStatus')).toHaveText('Jiří · importováno / Partnerka · importováno');
- await month.fill('2026-12');
+ await month.selectOption('2026-12');
  await month.dispatchEvent('change');
  await expect(page.locator('#statementStatus')).toContainText('Partnerka · čeká na výpis');
  months['2027-01']=['one','two'];
@@ -586,7 +586,7 @@ test('opens all expense types from the graph and updates totals after editing a 
   db.receipts=[{id:'r',shop:'Čerpací stanice',date:'2026-11-02',total:150,items:[{name:'Nafta na účtence',amount:150}]}];
   await save();
  });
- await page.getByLabel('Měsíc',{exact:true}).fill('2026-11');
+ await page.getByLabel('Měsíc',{exact:true}).selectOption('2026-11');
  const section=page.locator('#expenseTypes'),panel=section.locator('#typeBreakdown');
  const graph=section.locator('svg.breakdown-ring');
  const names=await page.evaluate(()=>types);
@@ -633,4 +633,25 @@ test('opens expense types from the list and the chart on a touch-sized phone',as
   await expect(panel.getByText('V tomto období nejsou žádné výdaje.')).toBeVisible();
   expect(await section.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
  }finally{await context.close();}
+});
+
+test('prefers legacy imported transactions to a newer manual expense and supports wheel selection',async({page})=>{
+ await page.goto('/');
+ await openVault(page);
+ await page.evaluate(async()=>{
+  db.statementMonths={household:'home',user:'one',members:[{id:'one',name:'Jiří'},{id:'two',name:'Partnerka'}],months:{}};
+  db.expenses=[
+   {id:'historic',date:'2026-11-20',amount:120,cat:'Potraviny',bankCode:'a'.repeat(64),person:'Manžel'},
+   {id:'manual',date:'2026-12-02',amount:30,cat:'Potraviny'},
+  ];
+  await save();
+ });
+ const month=page.getByLabel('Měsíc',{exact:true});
+ await expect(month).toHaveValue('2026-11');
+ await expect(page.locator('#statementStatus')).toContainText('Starší bankovní transakce (Manžel) · období výpisu neověřeno.');
+ await month.focus();
+ await month.dispatchEvent('wheel',{deltaY:100,cancelable:true});
+ await expect(month).toHaveValue('2026-12');
+ await expect(page.locator('#statementStatus')).toContainText('Partnerka · čeká na výpis');
+ await expect(page.locator('#statementStatus')).not.toContainText('Starší bankovní transakce');
 });
