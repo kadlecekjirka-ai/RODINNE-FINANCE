@@ -1,7 +1,7 @@
 name: Finance build and integration
 on:
   push:
-    branches: [vault-integration, fix/initial-household-sync]
+    branches: [vault-integration, fix/initial-household-sync, overview-statement-months]
   workflow_dispatch:
 permissions:
   contents: read

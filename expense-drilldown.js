@@ -109,8 +109,7 @@ function interactiveCategoryChart(rows){
    ' '+(100-share)+'" stroke-dashoffset="'+(-offset)+'" transform="rotate(-90 80 80)"/></g>';
   offset+=share;return item;
  }).join('');
- const chart='<svg class="breakdown-ring" viewBox="0 0 160 160" aria-label="Graf struktury výdajů">'+arc+
-  '<text x="80" y="84" text-anchor="middle">'+esc(money(total))+'</text></svg>';
+ const chart='<svg class="breakdown-ring" viewBox="0 0 160 160" aria-label="Graf struktury výdajů">'+arc+'</svg>';
  const list=entries.map(({category,total:subtotal,index,color})=>
   breakdownButton('category',category,line(tile(catIcon(category),index)+esc(category||'Bez kategorie'),
    money(subtotal)+' · '+(subtotal/total*100).toFixed(1)+' %')+
