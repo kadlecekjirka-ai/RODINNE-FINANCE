@@ -4,6 +4,7 @@ function createExpenseBreakdown(section,panel,title,sortId,byType=false){
 const breakdown=createExpenseBreakdown('expenseStructure','expenseBreakdown','expenseBreakdownTitle','breakdownSort');
 const typeBreakdown=createExpenseBreakdown('expenseTypes','typeBreakdown','typeBreakdownTitle','typeBreakdownSort',true);
 let drillEdit=null;
+let automobileFilter='';
 const expenseOrders={
  newest:['Od nejnovějších',(a,b)=>b.date.localeCompare(a.date)],
  oldest:['Od nejstarších',(a,b)=>a.date.localeCompare(b.date)],
@@ -17,9 +18,11 @@ function breakdownButton(action,value,label,extra=''){
 
 function expenseBreakdown(rows,state=breakdown){
  if(state.category===null)return '';
+ const automobiles=!state.byType&&state.category===automobileCategory;
  const subcategories=new Map();
  for(const expense of rows){
   if((state.byType?convertType(expense):expense.cat||'')!==state.category)continue;
+  if(automobiles&&automobileFilter&&(vehicleFields(expense).vehicle||'unassigned')!==automobileFilter)continue;
   const key=(state.byType?expense.cat:expense.subcategory)||'';
   if(!subcategories.has(key))subcategories.set(key,[]);
   subcategories.get(key).push(expense);
@@ -32,6 +35,12 @@ function expenseBreakdown(rows,state=breakdown){
   '</div><h3 id="'+state.title+'" tabindex="-1">'+esc(state.category||'Bez kategorie')+
   (state.subcategory===null?'':' · '+esc(state.subcategory||(state.byType?'Bez kategorie':'Bez podkategorie')))+'</h3>'+
   '<p id="'+state.panel+'Total">'+money(sum(selected))+' · '+selected.length+' transakcí</p>';
+ if(automobiles){
+  html+='<label>Filtrovat podle vozidla<select id="automobileFilter" onchange="setAutomobileFilter(this.value)">'+
+   choiceOptions([['','Všechna vozidla'],['unassigned','Bez přiřazení'],...vehicleNames.map(vehicle=>[vehicle,vehicle])],automobileFilter)+
+   '</select></label>';
+  if(!current)html+=vehicleOverview();
+ }
  if(subcategories.size&&(state.byType||[...subcategories.keys()].some(Boolean))){
   html+='<h4>'+(state.byType?'Kategorie':'Podkategorie')+'</h4><div class="breakdown-list">'+[...subcategories].map(([name,items])=>
    breakdownButton('subcategory',name,line(esc(name||(state.byType?'Bez kategorie':'Bez podkategorie')),money(sum(items))+' · '+items.length),
@@ -55,8 +64,16 @@ function expenseBreakdown(rows,state=breakdown){
   Object.entries(expenseOrders).map(([key,[label]])=>'<option value="'+key+'"'+(key===state.sort?' selected':'')+'>'+label+'</option>').join('')+'</select></label>';
  const ordered=[...selected].sort(expenseOrders[state.sort][1]);
  return html+sort+'<div class="breakdown-list">'+(ordered.length?ordered.map(e=>
-  breakdownButton('detail',e.id,line(esc([e.date,e.note||e.subcategory||'Výdaj',state.byType?(e.cat||'Bez kategorie'):'',state.byType?(e.person||'Bez přiřazeného uživatele'):e.person].filter(Boolean).join(' · ')),money(e.amount)))).join(''):
+  breakdownButton('detail',e.id,line(esc([e.date,e.note||e.subcategory||'Výdaj',automobiles?e.vehicle:'',state.byType?(e.cat||'Bez kategorie'):'',state.byType?(e.person||'Bez přiřazeného uživatele'):e.person].filter(Boolean).join(' · ')),money(e.amount)))).join(''):
   '<p>V tomto období nejsou žádné výdaje.</p>')+'</div>';
+}
+
+function setAutomobileFilter(value){
+ automobileFilter=value;
+ breakdown.expense=null;
+ breakdown.receipt=false;
+ render();
+ $('automobileFilter')?.focus();
 }
 
 function setBreakdownSort(select){
@@ -105,7 +122,7 @@ function interactiveExpenseChart(rows,state=breakdown){
  const groups=(state.byType?types:[...new Set([...db.categories,...totals.keys()])]).map((category,index)=>(
   {category,total:totals.get(category)||0,index,color:palette[index%palette.length]}
  ));
- const entries=state.byType?groups:groups.filter(entry=>entry.total>0).sort((a,b)=>b.total-a.total);
+ const entries=state.byType?groups:groups.filter(entry=>entry.total>0||entry.category===automobileCategory).sort((a,b)=>b.total-a.total);
  const total=entries.reduce((sum,entry)=>sum+entry.total,0);
  if(!entries.length)return '<p>V tomto období nejsou žádné výdaje.</p>';
  let offset=0;
@@ -115,7 +132,7 @@ function interactiveExpenseChart(rows,state=breakdown){
    '" aria-pressed="'+(state.category===category)+'" data-breakdown-action="category" data-breakdown-value="'+esc(category)+'">'+
    (share>0?'<circle class="breakdown-segment" cx="80" cy="80" r="63" pathLength="100" fill="none" stroke="'+color+'" stroke-width="20" stroke-dasharray="'+share+
    ' '+(100-share)+'" stroke-dashoffset="'+(-offset)+'" transform="rotate(-90 80 80)"/>':
-    '<circle class="breakdown-marker" cx="'+(55+(index%3)*25)+'" cy="'+(67+Math.floor(index/3)*26)+'" r="9" fill="'+color+'" stroke="var(--card)" stroke-width="2"/>')+'</g>';
+    '<circle class="breakdown-marker" cx="'+(state.byType?55+(index%3)*25:80)+'" cy="'+(state.byType?67+Math.floor(index/3)*26:80)+'" r="9" fill="'+color+'" stroke="var(--card)" stroke-width="2"/>')+'</g>';
   offset+=share;return item;
  }).join('');
  const chart='<svg class="breakdown-ring" viewBox="0 0 160 160" aria-label="'+(state.byType?'Graf charakteru výdajů':'Graf struktury výdajů')+'">'+arc+'</svg>';

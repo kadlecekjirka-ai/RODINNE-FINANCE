@@ -294,14 +294,35 @@ test('compares monthly and annual operating costs without including vehicle purc
   ];
   await save();
  });
- await page.getByLabel('Vybraný měsíc').fill('2026-12');
- await page.getByRole('combobox',{name:'Vybraný rok',exact:true}).selectOption('2026');
+ await expect(page.locator('.vehicle-stats')).toHaveCount(0);
+ await page.getByLabel('Měsíc',{exact:true}).fill('2026-12');
+ await page.locator('#expenseStructure button[data-breakdown-action="category"]').filter({hasText:'Automobily'}).click();
+ const panel=page.locator('#expenseBreakdown');
+ await expect(panel.locator('#expenseBreakdownTotal')).toHaveText(/20\s155,00.*3 transakcí/);
+ await panel.getByText('Statistiky vozidel a porovnání nákladů',{exact:true}).click();
+ await expect(page.getByLabel('Vybraný měsíc')).toHaveValue('2026-12');
+ await expect(page.getByRole('combobox',{name:'Vybraný rok',exact:true})).toHaveValue('2026');
  const monthly=page.locator('.vehicle-stats').first(),yearly=page.locator('.vehicle-stats').last();
  await expect(monthly.getByRole('row',{name:/Ford Transit Custom/}).getByRole('cell').first()).toHaveText(/120,00/);
  await expect(yearly.getByRole('row',{name:/Ford Transit Custom/}).getByRole('cell').first()).toHaveText(/180,00/);
  await expect(monthly.getByRole('row',{name:/Volkswagen ID.3/}).getByRole('cell').first()).toHaveText(/0,00/);
  await expect(monthly.getByRole('row',{name:/Volkswagen ID.3/}).getByRole('cell').nth(1)).toHaveText(/20\s000,00/);
  await expect(monthly.getByRole('row',{name:/Bez přiřazení/}).getByRole('cell').first()).toHaveText(/35,00/);
+ await expect(monthly.locator('tfoot td').last()).toHaveText(/20\s155,00/);
+ await panel.getByLabel('Filtrovat podle vozidla').selectOption('Ford Transit Custom');
+ await expect(panel.locator('#expenseBreakdownTotal')).toHaveText(/120,00.*1 transakcí/);
+ await expect(monthly.locator('tfoot td').last()).toHaveText(/20\s155,00/);
+ await panel.getByRole('button',{name:/Palivo prosinec/}).click();
+ await panel.getByRole('button',{name:'Upravit výdaj'}).click();
+ await expect(page.getByRole('combobox',{name:'Vozidlo',exact:true})).toHaveValue('Ford Transit Custom');
+ await page.getByRole('button',{name:'Zrušit a zpět do přehledu'}).click();
+ await expect(page.getByLabel('Měsíc',{exact:true})).toHaveValue('2026-12');
+ await expect(panel.getByLabel('Filtrovat podle vozidla')).toHaveValue('Ford Transit Custom');
+ await panel.getByRole('button',{name:'Zpět na transakce'}).click();
+ await expect(monthly).toBeVisible();
+ await panel.getByRole('button',{name:'Zavřít výpis'}).click();
+ await expect(page.locator('.vehicle-stats')).toHaveCount(0);
+
  await page.getByRole('button',{name:'Výdaje',exact:true}).click();
  await page.getByText('Filtry výdajů',{exact:true}).click();
  await page.getByRole('combobox',{name:'Vozidlo výdaje',exact:true}).selectOption('Ford Transit Custom');
@@ -452,6 +473,10 @@ test('opens a flat category from the list on a touch-sized phone',async({browser
   const panel=page.locator('#expenseBreakdown');
   await expect(panel.locator('#expenseBreakdownTotal')).toHaveText(/42,00.*1 transakcí/);
   await expect(panel.getByRole('button',{name:/Pečivo/})).toBeVisible();
+  await page.locator('#expenseStructure button[data-breakdown-action="category"]').filter({hasText:'Automobily'}).tap();
+  await panel.getByText('Statistiky vozidel a porovnání nákladů',{exact:true}).tap();
+  await expect(panel.getByRole('heading',{name:'Roční porovnání'})).toBeVisible();
+  expect(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
  }finally{await context.close();}
 });
 
