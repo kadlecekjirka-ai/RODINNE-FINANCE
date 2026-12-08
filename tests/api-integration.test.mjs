@@ -89,6 +89,23 @@ test('API auth, household scopes, optimistic sync and request size limits',async
  assert.deepEqual(await (await request('/sync/expenses',{token:outside})).json(),[]);
  assert.equal((await request('/sync/expenses',{token:second,body:{id,version:0,deleted:false,data}})).status,409);
  assert.equal((await request('/sync/expenses',{token:second,body:{id,version:1,deleted:false,data:{...data,amount:300}}})).status,200);
+ const auto={...data,cat:'Automobily',subcategory:'Pohonné hmoty',vehicle:'Ford Transit Custom'};
+ assert.equal((await request('/sync/expenses',{token:first,body:{id,version:2,deleted:false,data:auto}})).status,200);
+ const synced=(await (await request('/sync/expenses?vehicle=1',{token:second})).json())[0];
+ const legacy=(await (await request('/sync/expenses',{token:second})).json())[0];
+ assert.equal(legacy.data.vehicle,undefined);
+ assert.equal(synced.data.subcategory,auto.subcategory);
+ assert.equal(synced.data.vehicle,auto.vehicle);
+ assert.equal((await request('/sync/expenses',{token:second,body:{id,version:3,deleted:false,data:{...auto,vehicle:'Neznámé vozidlo'}}})).status,400);
+ assert.equal((await request('/sync/expenses',{token:second,body:{id,version:3,deleted:false,data:{...data,cat:'Automobily',note:'Starší klient'}}})).status,200);
+ let edited=(await (await request('/sync/expenses?vehicle=1',{token:first})).json())[0];
+ assert.equal(edited.data.vehicle,auto.vehicle);
+ assert.equal(edited.data.subcategory,auto.subcategory);
+ assert.equal((await request('/sync/expenses',{token:second,body:{id,version:4,deleted:false,data:{...auto,vehicle:''}}})).status,200);
+ edited=(await (await request('/sync/expenses?vehicle=1',{token:first})).json())[0];
+ assert.equal(edited.data.vehicle,undefined);
+ assert.equal(edited.data.subcategory,auto.subcategory);
+
  const pdf=new TextEncoder().encode('%PDF-1.4 test document');
  const hash=Buffer.from(await crypto.subtle.digest('SHA-256',pdf)).toString('hex');
  const receipt={id,date:'2026-12-07',shop:'Lidl',total:245,items:[],hash};
