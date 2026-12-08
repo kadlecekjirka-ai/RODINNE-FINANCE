@@ -16,7 +16,7 @@ function copy(source, target=source) {
  assets.push(target);
 }
 for (const file of [
- 'index.html', 'manifest.json', 'icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'pdf-import.js', 'receipts.js', 'account.js', 'account-session.js',
+ 'index.html', 'appearance.js', 'appearance.css', 'manifest.json', 'icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'pdf-import.js', 'receipts.js', 'account.js', 'account-session.js',
  'expense-sync.js', 'settings-sync.js', 'receipt-sync.js', 'local-vault.js', 'vault-store.js',
  'vault-state.js', 'vault-screen.js', 'vault-bootstrap.js', 'vault-backup.js', 'shared-receipt.js', 'legacy-vault.js', 'household-sync.js', 'expense-drilldown.js', 'vehicle-expenses.js', 'statement-months.js', 'statement-sync.js', 'receipt-parser.js', 'receipt-images.js',
 ]) copy(file);

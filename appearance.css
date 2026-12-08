@@ -1,0 +1,59 @@
+:root {
+ --header:#163c36;--header-on:#fff;--hero-end:#247b65;--action-fill:#176b59;--action-on:#fff;--focus:#176b59;
+ --button-radius:10px;--button-pad:7px 10px;--control-pad:7px 9px;--control-height:44px;
+ --section-pad:12px;--section-gap:8px;--line-gap:6px;--text-size:15px;
+}
+:root[data-theme-mode="dark"]{color-scheme:dark}
+:root[data-theme-mode="light"]{color-scheme:light}
+:root[data-text-size="small"]{--text-size:14px}
+:root[data-text-size="large"]{--text-size:18px}
+:root[data-button-shape="square"]{--button-radius:2px}
+:root[data-button-shape="round"]{--button-radius:999px}
+:root[data-density="standard"]{--button-pad:9px 13px;--control-pad:9px 12px;--section-pad:16px;--section-gap:12px;--line-gap:9px}
+:root[data-density="roomy"]{--button-pad:12px 16px;--control-pad:12px 14px;--section-pad:20px;--section-gap:16px;--line-gap:12px}
+body{font-size:var(--text-size);background:var(--bg);color:var(--ink)}
+body header{background:var(--header);color:var(--header-on)}
+body section,#main.overview section{background:var(--card);border-color:var(--edge);padding:var(--section-pad);margin-bottom:var(--section-gap)}
+body .line,#main.overview .line{margin-block:var(--line-gap)}
+body button,body input:not([type=checkbox],[type=radio]),body select{min-height:var(--control-height)}
+body button{background:var(--action-fill);color:var(--action-on);padding:var(--button-pad);border:1px solid transparent;border-radius:var(--button-radius)}
+body input:not([type=checkbox],[type=radio],[type=color]),body select{background:var(--card);color:var(--ink);border-color:var(--control-edge,var(--edge));padding:var(--control-pad)}
+body input:is([type=checkbox],[type=radio],[type=range]),body progress{accent-color:var(--accent)}
+body input[type=color]{background:var(--card);padding:4px}
+body .hero{background:linear-gradient(135deg,var(--header),var(--hero-end));color:var(--header-on)}
+body .hero :is(button,input,select),body #rfAccess button{background:var(--card);color:var(--ink);border-radius:var(--button-radius);min-height:var(--control-height)}
+body .hero label,body .hero p{color:inherit}
+body .bar i{background:var(--accent)}
+body dialog{background:var(--card);color:var(--ink);border:1px solid var(--edge);border-radius:12px}
+body :is(button,select,input,summary,[role=button]):focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+body :is(.hero,header) :is(button,select,input):focus-visible{outline-color:var(--header-on)}
+body .breakdown-list button{border-radius:var(--button-radius)}
+body .rf-brand{font-size:clamp(12px,.95em,18px)}
+body .rf-version{font-size:.77em}
+body .rf-cloud{font-size:1em}
+body h2,#main.overview .overview-heading h2{font-size:1.13em}
+body h3{font-size:1.03em}
+body nav button{font-size:.72em}
+body .line>b,body .overview-controls label,#statementStatus{font-size:.85em}
+#rfAccountPanel,#rfAdvancedControls{font-size:.96em}
+#rfAccountPanel :is(button,input,select),#rfAdvancedControls :is(button,input:not([type=checkbox]),select){
+ padding:var(--control-pad);min-height:var(--control-height)
+}
+:root[data-button-style="outline"] body button:not(nav button,.breakdown-list button){
+ background:transparent;color:var(--accent);border-color:currentColor
+}
+:root[data-button-style="minimal"] body button:not(nav button,.breakdown-list button){
+ background:transparent;color:var(--accent);text-decoration:underline;text-underline-offset:.2em
+}
+:root:is([data-button-style="outline"],[data-button-style="minimal"]) body :is(.hero,header) button{color:var(--header-on)}
+.rf-main-setting{background:var(--card);border:1px solid var(--edge);border-radius:12px;margin-bottom:var(--section-gap);padding:0 var(--section-pad)}
+.rf-main-setting>summary,.rf-category-setting>summary{cursor:pointer;padding:var(--control-pad);min-height:44px;display:list-item;font-weight:650}
+.rf-main-setting[open],.rf-category-setting[open]{padding-bottom:var(--section-pad)}
+.rf-category-setting{margin:5px 0;border:1px solid var(--edge);border-radius:9px;padding-inline:8px}
+.rf-appearance-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:8px}
+.rf-appearance-preview{background:var(--bg);padding:var(--section-pad);border-radius:9px;margin:8px 0}
+.rf-appearance-preview button+button{margin-left:6px}
+body nav button{background:transparent;color:var(--muted)}
+body nav button.active{background:var(--bg);color:var(--accent)}
+#main.overview .hero{background:linear-gradient(135deg,var(--header),var(--hero-end));color:var(--header-on)}
+:root[data-density] .overview-controls :is(input,select),:root[data-density] .overview-heading button{min-height:var(--control-height)}

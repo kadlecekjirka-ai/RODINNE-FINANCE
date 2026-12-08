@@ -729,3 +729,50 @@ test('signs in two mobile profiles and keeps vault sessions and lock settings de
   }
  }finally{await Promise.all(contexts.map(context=>context.close()));}
 });
+
+test('personalizes appearance locally and manages vehicles under Automobily',async({browser})=>{
+ const origin='http://127.0.0.1:8415';
+ const contexts=await Promise.all([0,1].map(()=>browser.newContext({hasTouch:true,isMobile:true,viewport:{width:390,height:844},colorScheme:'dark'})));
+ try{
+  const page=await contexts[0].newPage();
+  await page.goto(origin+'/');await openVault(page);
+  await page.evaluate(async()=>{
+   db.expenses=[{id:'one',date:'2026-12-01',amount:120,cat:'Automobily',type:'Pravidelné variabilní',vehicle:'Ford Transit Custom',subcategory:'Pohonné hmoty',note:'Palivo'}];
+   await save();
+  });
+  await page.getByRole('button',{name:'Nastavení',exact:true}).click();
+  await expect(page.getByLabel('Barevný motiv')).toBeHidden();
+  await page.getByText('Vzhled aplikace',{exact:true}).tap();
+  const root=page.locator('html');
+  await page.getByLabel('Světlý a tmavý režim').selectOption('system');
+  await expect(root).toHaveAttribute('data-theme-mode','dark');
+  await page.getByLabel('Barevný motiv').selectOption('ocean');
+  await page.getByLabel('Tvar tlačítek').selectOption('round');
+  await page.getByLabel('Styl tlačítek').selectOption('outline');
+  await page.getByLabel('Hustota rozhraní').selectOption('roomy');
+  await page.getByLabel('Velikost textu').selectOption('large');
+  await expect(root).toHaveAttribute('data-button-shape','round');
+  await expect(root).toHaveAttribute('data-density','roomy');
+  await expect(root).toHaveAttribute('data-text-size','large');
+  await page.getByLabel('Vlastní hlavní barva').fill('#fdfdfd');
+  await expect(page.getByLabel('Barevný motiv')).toHaveValue('custom');
+  await page.reload();await openVault(page);
+  await expect(root).toHaveAttribute('data-button-style','outline');
+  const second=await contexts[1].newPage();
+  await second.goto(origin+'/');await openVault(second);
+  await expect(second.locator('html')).toHaveAttribute('data-theme-mode','light');
+  await expect(second.locator('html')).toHaveAttribute('data-density','compact');
+  await page.getByRole('button',{name:'Nastavení',exact:true}).click();
+  await page.getByText('Vzhled aplikace',{exact:true}).tap();
+  await page.getByRole('button',{name:'Obnovit výchozí vzhled'}).tap();
+  await expect(page.getByLabel('Barevný motiv')).toHaveValue('forest');
+  await page.getByText('Kategorie výdajů',{exact:true}).tap();
+  const vehicles=page.locator('[data-settings-panel="automobiles"]');
+  await vehicles.locator('summary').tap();
+  await expect(vehicles.getByText('Pohonné hmoty',{exact:true})).toBeVisible();
+  await expect(vehicles.getByText(/Ford Transit Custom · 1/)).toBeVisible();
+  await vehicles.getByRole('button',{name:'Výdaje',exact:true}).first().tap();
+  await expect(page.getByLabel('Vozidlo výdaje')).toHaveValue('Ford Transit Custom');
+  await expect(page.getByText(/Pohonné hmoty · Ford Transit Custom · Palivo/)).toBeVisible();
+ }finally{await Promise.all(contexts.map(context=>context.close()));}
+});
