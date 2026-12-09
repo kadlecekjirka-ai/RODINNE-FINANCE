@@ -782,6 +782,7 @@ test('personalizes appearance locally and manages vehicles under Automobily',asy
 test('opens the bank file picker directly and uses editable per-user defaults before saving',async({page})=>{
  await page.goto('/');
  await openVault(page);
+ await page.waitForFunction(()=>typeof window.rfLock==='function');
  await page.evaluate(()=>{
   window.rfImportSeen=async()=>{};
   window.rfLoadRules=async()=>{};
