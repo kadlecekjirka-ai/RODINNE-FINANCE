@@ -234,8 +234,6 @@ test('routes a shared Raiffeisenbank PDF into the verified bank import',async({p
  await openVault(page);
  await page.getByRole('button',{name:'Bankovní výpis',exact:true}).click();
  await expect(page.getByRole('heading',{name:'PDF Raiffeisenbank / George'})).toBeVisible();
- await page.locator('#pdfPerson').selectOption('Společné');
- await page.locator('#pdfAccount').fill('RB – test');
  // Isolate live household history while exercising the actual PDF parser and preview.
  await page.evaluate(()=>{
   window.rfImportSeen=async()=>{};
@@ -245,6 +243,10 @@ test('routes a shared Raiffeisenbank PDF into the verified bank import',async({p
  page.on('dialog',dialog=>dialog.dismiss());
  await page.getByRole('button',{name:'Načíst sdílený výpis'}).click();
  await expect(page.getByRole('heading',{name:'Kontrola importu'})).toBeVisible();
+ await expect(page.locator('#pdfPerson')).toHaveValue('Jiří');
+ await expect(page.locator('#pdfAccount')).toHaveValue('Raiffeisenbank');
+ await page.locator('#pdfPerson').selectOption('Společné');
+ await page.locator('#pdfAccount').fill('RB – test');
  await expect(page.getByText('Nové transakce: 1')).toBeVisible();
  await expect(page.getByLabel('Období výpisu')).toHaveValue('2026-11');
  await expect(page.getByLabel('Kategorie transakce')).toHaveValue('Automobily');
@@ -775,4 +777,46 @@ test('personalizes appearance locally and manages vehicles under Automobily',asy
   await expect(page.getByLabel('Vozidlo výdaje')).toHaveValue('Ford Transit Custom');
   await expect(page.getByText(/Pohonné hmoty · Ford Transit Custom · Palivo/)).toBeVisible();
  }finally{await Promise.all(contexts.map(context=>context.close()));}
+});
+
+test('opens the bank file picker directly and uses editable per-user defaults before saving',async({page})=>{
+ await page.goto('/');
+ await openVault(page);
+ await page.evaluate(()=>{
+  window.rfImportSeen=async()=>{};
+  window.rfLoadRules=async()=>{};
+  window.statementIdentity=async()=>({household:'home',user:'one',members:[{id:'one',name:'Jiří'},{id:'two',name:'Partnerka'}],months:{}});
+ });
+ await page.getByRole('button',{name:'Nastavení',exact:true}).click();
+ await page.getByText('Import a záloha',{exact:true}).click();
+ await page.getByText('Výchozí účet pro import',{exact:true}).click();
+ await page.getByLabel('Výchozí označení účtu').fill('RB – osobní');
+ await page.getByRole('button',{name:'Uložit označení'}).click();
+ await expect(page.getByText('Výchozí označení uloženo.')).toBeVisible();
+ await page.getByRole('button',{name:'Přehled',exact:true}).click();
+ const picking=page.waitForEvent('filechooser');
+ await page.getByRole('button',{name:'Import výpisu',exact:true}).click();
+ const picker=await picking;
+ const pdf=testPdf(['Raiffeisenbank','Od 01.11.2026 do 30.11.2026','01.12.2026 Platba kartou -89.90 CZK',
+  '1234567890 SHELL',String.raw`V\375daje celkem: 89.90`]);
+ await picker.setFiles({name:'vypis.pdf',mimeType:'application/pdf',buffer:Buffer.from(pdf)});
+ await expect(page.getByText('Raiffeisenbank · 1 /',{exact:false})).toBeVisible();
+ await expect(page.getByLabel('Období výpisu')).toHaveValue('2026-11');
+ await expect(page.locator('#pdfPerson')).toHaveValue('Jiří');
+ await expect(page.locator('#pdfAccount')).toHaveValue('RB – osobní');
+ await page.locator('#pdfPerson').selectOption('Partnerka');
+ await page.locator('#pdfAccount').fill('123456789/0100');
+ page.once('dialog',async dialog=>{
+  expect(dialog.message()).toMatch(/bez čísla účtu/);await dialog.accept();
+ });
+ await page.getByRole('button',{name:'Uložit vybrané'}).click();
+ await expect(page.getByRole('heading',{name:'Kontrola importu'})).toBeVisible();
+ await page.locator('#pdfAccount').fill('Společný účet');
+ await page.getByRole('button',{name:'Uložit vybrané'}).click();
+ await expect.poll(()=>page.evaluate(async()=>(await window.rfVaultState.read('rf1')).expenses[0])).toMatchObject({
+  person:'Partnerka',accountLabel:'Společný účet',amount:89.9,
+ });
+ const saved=await page.evaluate(()=>window.rfVaultState.read('rf1'));
+ expect(saved.pendingStatementMonths).toEqual([{month:'2026-11',user:'one',household:'home'}]);
+ expect(Object.values(saved.bankImportDefaults)).toEqual(['RB – osobní']);
 });
