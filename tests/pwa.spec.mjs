@@ -734,7 +734,7 @@ test('signs in two mobile profiles and keeps vault sessions and lock settings de
    await page.reload();
    await openVault(page);
    await expect(page.getByRole('button',{name:'Přihlášení',exact:true})).toBeHidden();
-   expect(await page.evaluate(()=>window.rfAuthToken())).toBe(identity.token);
+   await expect.poll(()=>page.evaluate(()=>window.rfAuthToken?.())).toBe(identity.token);
    await page.getByRole('button',{name:'Nastavení',exact:true}).click();
    await page.getByText('Účet, synchronizace a úložiště',{exact:true}).click();
    await page.getByText('Nastavení trezoru',{exact:true}).click();
