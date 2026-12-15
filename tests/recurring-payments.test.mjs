@@ -65,3 +65,19 @@ test('suggests a matching repayment and applies a changed amount only to future 
  assert.deepEqual(records[0].changes.at(-1),{...payment.changes[0],from:'2026-03-31',cents:12000});
  assert.equal(payment.links.length,0);
 });
+
+test('projects monthly costs without duplicating repayments and separates forecast days',async()=>{
+ const {projectedExpenses}=await import('../recurring-payments.js');
+ const expenses=[{id:'paid',date:'2026-02-01',amount:6000},{id:'other',date:'2026-02-05',amount:120}];
+ const payment={id:'annual',cat:'Pojištění',name:'Dům',links:[{expense:'paid'}],
+  changes:[{from:'2026-02-01',cents:600000,interval:{unit:'year',count:1},status:'active'}]};
+ const monthly=projectedExpenses(expenses,[payment],'2026-02','2026-02-14');
+ assert.equal(monthly.some(row=>row.id==='paid'),false);
+ assert.equal(monthly.find(row=>row.forecast).amount,250);
+ assert.equal(monthly.reduce((total,row)=>total+row.amount,0),620);
+ const daily=projectedExpenses(expenses,[payment],'2026-02-20','2026-02-14');
+ assert.equal(daily[0].forecast,true);
+ const annual=projectedExpenses(expenses,[payment],'2026','2026-03-01');
+ assert.equal(annual.reduce((total,row)=>total+row.amount,0),5620);
+ assert.equal(expenses[0].amount,6000);
+});

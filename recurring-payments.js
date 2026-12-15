@@ -195,3 +195,44 @@ export function linkRepayment(payments,transaction,paymentId,due,updateAmount){
  if(!validRecurringSnapshot(records))throw Error('Přiřazení nelze uložit. Zkontroluj údaje pravidelné platby.');
  return records;
 }
+
+// Rows are a projection for reports. Only actual expenses and links are persisted.
+export function projectedExpenses(expenses,payments,period,today){
+ const replaced=new Set(payments.flatMap(payment=>(payment.links||[]).map(link=>link.expense)));
+ const prefix=period||'';
+ const rows=expenses.filter(expense=>expense.date.startsWith(prefix)&&!replaced.has(expense.id));
+ const currentMonth=today.slice(0,7);
+ const lastMonth=period?.length>=7?period.slice(0,7):period?period+'-12':currentMonth;
+ for(const payment of payments){
+  const first=payment.changes?.[0]?.from;
+  if(!validDate(first))continue;
+  const firstMonth=first.slice(0,7);
+  const windowStart=period?.length>=7?lastMonth:period?period+'-01':firstMonth;
+  for(let month=firstMonth>windowStart?firstMonth:windowStart;month<=lastMonth;
+      month=occurrence(month+'-01',{unit:'month',count:1},1).slice(0,7)){
+   const start=asDate(month+'-01');
+   const end=occurrence(month+'-01',{unit:'month',count:1},1);
+   const days=(asDate(end)-start)/dayMs;
+   let accumulated=0;
+   const parts=new Map();
+   for(let index=0;index<days;index++){
+    const date=iso(new Date(+start+index*dayMs));
+    const terms=termsOn(payment,date);
+    if(terms?.status!=='active')continue;
+    const before=Math.round(accumulated);
+    accumulated+=monthRate(terms.cents,terms.interval)/days;
+    const cents=Math.round(accumulated)-before;
+    if(!cents||!date.startsWith(prefix))continue;
+    const forecast=date>today;
+    if(!parts.has(forecast))parts.set(forecast,{date,cents:0,forecast});
+    parts.get(forecast).cents+=cents;
+   }
+   for(const {date,cents,forecast} of parts.values())rows.push({
+    id:'recurring:'+payment.id+':'+date,recurringId:payment.id,date,amount:cents/100,
+    cat:payment.cat,subcategory:payment.subcategory,vehicle:payment.vehicle,person:payment.person,
+    note:payment.name+(forecast?' · Odhad':' · Rozpočítaný náklad'),forecast,
+   });
+  }
+ }
+ return rows;
+}

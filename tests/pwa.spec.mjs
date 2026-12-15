@@ -865,3 +865,27 @@ test('keeps annual recurring payments in the vault without creating expenses',as
  await expect(page.getByText(/Doporučená měsíční rezerva 500/)).toBeVisible();
  expect(await page.evaluate(()=>[db.expenses.length,db.plans.length])).toEqual([0,0]);
 });
+
+test('switches the overview to monthly costs without editing transaction history',async({page})=>{
+ await page.goto('/');
+ await openVault(page);
+ await page.evaluate(()=>{
+  db.expenses=[{id:crypto.randomUUID(),date:'2025-02-01',amount:6000,cat:'Pojištění',note:'Roční úhrada',person:'Jiří'}];
+  db.recurringV2=[{id:crypto.randomUUID(),name:'Pojištění domu',cat:'Pojištění',due:'2025-02-01',
+   changes:[{from:'2025-02-01',cents:600000,interval:{unit:'year',count:1},status:'active'}],
+   links:[{expense:db.expenses[0].id,due:'2025-02-01'}]}];
+  render();
+ });
+ const mode=page.getByRole('combobox',{name:'Zobrazení',exact:true});
+ await expect(mode).toHaveValue('actual');
+ await mode.selectOption('monthly');
+ await expect(page.locator('#overviewCostTotal')).toContainText('500,00');
+ const section=page.locator('#expenseStructure');
+ await section.locator('button[data-breakdown-action=category][data-breakdown-value=Pojištění]').click();
+ await section.getByRole('button',{name:/Pojištění domu · Rozpočítaný náklad/}).click();
+ await expect(section.getByText('Související skutečné úhrady')).toBeVisible();
+ await expect(section.getByText(/Roční úhrada/)).toBeVisible();
+ await mode.selectOption('actual');
+ await expect(page.locator('#overviewCostTotal')).toHaveCount(0);
+ expect(await page.evaluate(()=>db.expenses.map(expense=>expense.amount))).toEqual([6000]);
+});

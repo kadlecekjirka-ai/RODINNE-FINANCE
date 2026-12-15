@@ -34,7 +34,7 @@ function expenseBreakdown(rows,state=breakdown){
   (state.subcategory!==null?breakdownButton('all','',state.byType?'Všechny kategorie':'Všechny podkategorie'):'')+
   '</div><h3 id="'+state.title+'" tabindex="-1">'+esc(state.category||'Bez kategorie')+
   (state.subcategory===null?'':' · '+esc(state.subcategory||(state.byType?'Bez kategorie':'Bez podkategorie')))+'</h3>'+
-  '<p id="'+state.panel+'Total">'+money(sum(selected))+' · '+selected.length+' transakcí</p>';
+  '<p id="'+state.panel+'Total">'+money(sum(selected))+' · '+selected.length+(overviewMonthlyCosts?' položek':' transakcí')+'</p>';
  if(automobiles){
   html+='<label>Filtrovat podle vozidla<select id="automobileFilter" onchange="setAutomobileFilter(this.value)">'+
    choiceOptions([['','Všechna vozidla'],['unassigned','Bez přiřazení'],...vehicleNames.map(vehicle=>[vehicle,vehicle])],automobileFilter)+
@@ -45,6 +45,22 @@ function expenseBreakdown(rows,state=breakdown){
   html+='<h4>'+(state.byType?'Kategorie':'Podkategorie')+'</h4><div class="breakdown-list">'+[...subcategories].map(([name,items])=>
    breakdownButton('subcategory',name,line(esc(name||(state.byType?'Bez kategorie':'Bez podkategorie')),money(sum(items))+' · '+items.length),
     'aria-pressed="'+(state.subcategory===name)+'"')).join('')+'</div>';
+ }
+ if(current?.recurringId){
+  const payment=(db.recurringV2||[]).find(item=>item.id===current.recurringId);
+  const sources=new Map(db.expenses.map(expense=>[expense.id,expense]));
+  const links=(payment?.links||[]).map(link=>sources.get(link.expense)).filter(Boolean);
+  const month=current.date.slice(0,7),engine=window.rfRecurring;
+  const firstDay=month+'-01';
+  const end=engine.occurrence(firstDay,{unit:'month',count:1},1);
+  const rates=[engine.termsOn(payment,firstDay),...payment.changes.filter(change=>change.from>firstDay&&change.from<end)]
+   .filter(change=>change?.status==='active');
+  return html+'<h4>'+esc(current.note)+'</h4>'+line(esc(month),money(current.amount))+
+   '<p>Sazba pravidelné platby se přepočte na měsíc a rozdělí podle počtu dní a změn účinných v daném měsíci.</p>'+
+   rates.map(change=>line('Sazba od '+esc(change.from),money(engine.monthRate(change.cents,change.interval)/100)+' / měsíc')).join('')+
+   '<h4>Související skutečné úhrady</h4>'+
+   (links.length?links.map(expense=>line(esc(expense.date+' · '+(expense.note||payment.name)),money(expense.amount))).join(''):'<p>Žádné spárované úhrady.</p>')+
+   breakdownButton('back','','Zpět na výpis');
  }
  if(current){
   html+='<h4>Detail výdaje</h4>'+line(esc(current.date),money(current.amount))+
