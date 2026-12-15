@@ -236,3 +236,52 @@ export function projectedExpenses(expenses,payments,period,today){
  }
  return rows;
 }
+
+export function suggestRecurringPayments(expenses,payments,decisions={}){
+ const linked=new Set(payments.flatMap(payment=>(payment.links||[]).map(link=>link.expense)));
+ const groups=new Map();
+ for(const expense of expenses){
+  if(!/^[a-f0-9]{64}$/.test(expense.bankCode||'')||!uuid.test(expense.id)||
+     !validDate(expense.date)||!Number.isFinite(expense.amount)||expense.amount<=0)continue;
+  const note=String(expense.note||'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
+   .replace(/\b\d{1,2}[./-]\d{1,2}[./-]\d{2,4}\b/g,' ')
+   .replace(/[^a-z0-9]+/g,' ').trim();
+  if(note.length<4||['neznama platba','platba kartou','trvala platba','inkaso'].includes(note))continue;
+  const key=JSON.stringify([note,expense.person||'',expense.cat||'',expense.subcategory||'',expense.vehicle||'']);
+  if(!groups.has(key))groups.set(key,[]);
+  groups.get(key).push(expense);
+ }
+ const suggestions=[];
+ for(const [key,group] of groups){
+  if(Object.hasOwn(decisions,key)&&decisions[key].ignored)continue;
+  if(group.some(expense=>linked.has(expense.id)))continue;
+  const rows=[...new Map(group.map(expense=>[expense.bankCode,expense])).values()].sort((a,b)=>a.date.localeCompare(b.date));
+  if(rows.length<3||rows.at(-1).date<=(decisions[key]?.through||''))continue;
+  const amounts=rows.map(expense=>Math.round(expense.amount*100)).sort((a,b)=>a-b);
+  const median=amounts[Math.floor(amounts.length/2)];
+  if(amounts[0]<median*.75||amounts.at(-1)>median*1.25)continue;
+  for(const [frequency,maxError] of [['weekly',2],['monthly',6],['quarterly',8],['semiannual',12],['annual',15]]){
+   const [,unit,count]=frequencies[frequency];
+   const interval={unit,count};
+   if(!rows.every((expense,index)=>Math.abs(asDate(expense.date)-asDate(occurrence(rows[0].date,interval,index)))/dayMs<=maxError))continue;
+   suggestions.push({key,rows,frequency});
+   break;
+  }
+ }
+ return suggestions.sort((a,b)=>b.rows.at(-1).date.localeCompare(a.rows.at(-1).date));
+}
+
+export function suggestionHistory(rows,due,change){
+ const links=[],changes=[];
+ for(const [index,expense] of rows.entries()){
+  const scheduled=occurrence(due,change.interval,index);
+  const cents=Math.round(expense.amount*100);
+  if(!validDate(scheduled)||Math.abs(asDate(scheduled)-asDate(expense.date))/dayMs>15)return null;
+  links.push({expense:expense.id,due:scheduled});
+  if(changes.at(-1)?.cents!==cents)changes.push({...change,from:scheduled,cents});
+ }
+ if(changes.at(-1)?.cents!==change.cents){
+  changes.push({...change,from:occurrence(due,change.interval,rows.length)});
+ }
+ return {links,changes};
+}

@@ -1,34 +1,71 @@
 let recurringEdit=null,recurringSource=null,recurringStart='',recurringRange='month',recurringCategory='';
 const recurringPanels=new Set();
+let recurringProposal=null;
+function currentRecurringSuggestions(){
+ return window.rfRecurring.suggestRecurringPayments(db.expenses,db.recurringV2||[],db.recurringV2Decisions);
+}
+function openRecurringProposal(index){
+ recurringProposal=currentRecurringSuggestions()[index]?.key??null;
+ recurringEdit=null;recurringSource=null;
+ recurringPanels.add('payments');render();
+ document.querySelector('[data-recurring-panel="payments"] form input')?.focus();
+}
+async function dismissRecurringProposal(index,ignored){
+ const suggestion=currentRecurringSuggestions()[index];
+ if(!suggestion)return;
+ const previous=db.recurringV2Decisions;
+ db.recurringV2Decisions={...previous,[suggestion.key]:{ignored,through:suggestion.rows.at(-1).date}};
+ try{await window.rfVaultState.write('rf1',db);}
+ catch(error){db.recurringV2Decisions=previous;return alert(error.message);}
+ if(recurringProposal===suggestion.key)recurringProposal=null;
+ render();
+}
+function recurringSuggestionsPanel(){
+ const suggestions=currentRecurringSuggestions();
+ return recurringSection('suggestions','Návrhy pravidelných plateb ('+suggestions.length+')',
+  suggestions.length?suggestions.map(({rows,frequency},index)=>{
+   const latest=rows.at(-1);
+   return '<details><summary>'+esc(latest.note)+' · '+money(latest.amount)+'</summary>'+
+    '<p>'+esc(window.rfRecurring.frequencies[frequency][0])+' · '+rows.length+' podobné platby</p>'+
+    rows.map(item=>line(esc(item.date),money(item.amount))).join('')+
+    '<button type="button" onclick="openRecurringProposal('+index+')">Otevřít návrh k úpravě</button>'+
+    '<button type="button" onclick="dismissRecurringProposal('+index+',false)">Odmítnout návrh</button>'+
+    '<button type="button" onclick="dismissRecurringProposal('+index+',true)">Trvale ignorovat</button></details>';
+  }).join(''):'<p>V bankovní historii nejsou další dostatečně pravidelné platby.</p>');
+}
+
 function recurringSection(id,title,content){
  return '<details class="rf-main-setting" data-recurring-panel="'+id+'" '+(recurringPanels.has(id)?'open':'')+
   ' ontoggle="if(this.isConnected){if(this.open)recurringPanels.add(this.dataset.recurringPanel);else recurringPanels.delete(this.dataset.recurringPanel)}"><summary>'+
   title+'</summary>'+content+'</details>';
 }
 function startRecurringFromExpense(id){
- recurringEdit=null;recurringSource=id;recurringPanels.add('payments');go('Plánování');
+ recurringEdit=null;recurringProposal=null;recurringSource=id;recurringPanels.add('payments');go('Plánování');
 }
 function recurringEditor(payment){
  const source=db.expenses.find(item=>item.id===recurringSource);
- const record=payment||source||{};
+ const proposal=recurringProposal&&currentRecurringSuggestions().find(item=>item.key===recurringProposal);
+ const suggested=proposal?.rows.at(-1);
+ const record=payment||source||suggested||{};
  const {frequencies,paymentStatuses}=window.rfRecurring;
  const terms=payment?.changes.at(-1),interval=terms?.interval||{unit:'month',count:1};
  const cat=record.cat||db.categories[0];
  return '<form onsubmit="saveRecurring(event)">'+
-  '<label>Název platby<input required maxlength="120" name="name" value="'+esc(payment?.name||source?.note||'')+'"></label>'+
-  '<label>Částka Kč<input required type="number" min=".01" max="100000000" step=".01" name="amount" value="'+esc(terms?terms.cents/100:source?.amount||'')+'"></label>'+
+  (proposal?'<p>Návrh z bankovní historie. Uložením potvrdíš platbu. Při změně termínu nebo frekvence se historie propojí jen tehdy, když odpovídá novému plánu.</p>':'')+
+  '<label>Název platby<input required maxlength="120" name="name" value="'+esc(payment?.name||source?.note||suggested?.note?.slice(0,120)||'')+'"></label>'+
+  '<label>Částka Kč<input required type="number" min=".01" max="100000000" step=".01" name="amount" value="'+esc(terms?terms.cents/100:source?.amount||suggested?.amount||'')+'"></label>'+
   '<label>Kategorie<select name="cat" onchange="toggleVehicleEditor(this.form.querySelector(\'[data-vehicle-editor]\'),this.value)">'+opts(db.categories,cat)+'</select></label>'+
   vehicleEditor({...record,cat},'','recurring-')+
   '<label>Uživatel<input name="person" maxlength="100" value="'+esc(record.person||'')+'"></label>'+
   '<label>Frekvence<select name="frequency" onchange="this.form.querySelector(\'[data-custom-period]\').hidden=!['+"'custom','multiYear'"+'].includes(this.value)">'+
-  choiceOptions(Object.entries(frequencies).map(([key,[label]])=>[key,label]),terms?.frequency||'monthly')+'</select></label>'+
+  choiceOptions(Object.entries(frequencies).map(([key,[label]])=>[key,label]),terms?.frequency||proposal?.frequency||'monthly')+'</select></label>'+
   '<div data-custom-period '+(['custom','multiYear'].includes(terms?.frequency)?'':'hidden')+'><label>Počet jednotek<input name="count" type="number" min="1" max="120" step="1" value="'+interval.count+'"></label>'+
   '<label>Jednotka intervalu<select name="unit">'+choiceOptions([['day','Dny'],['week','Týdny'],['month','Měsíce'],['year','Roky']],interval.unit)+'</select></label></div>'+
-  '<label>První splatnost<input required name="due" type="date" '+(payment?'readonly':'')+' value="'+esc(payment?.due||source?.date||today())+'"></label>'+
-  '<label>Platí od<input required name="from" type="date" value="'+esc(payment?today():source?.date||today())+'"></label>'+
+  '<label>První splatnost<input required name="due" type="date" '+(payment?'readonly':'')+' value="'+esc(payment?.due||source?.date||proposal?.rows[0].date||today())+'"></label>'+
+  '<label>Platí od<input required name="from" type="date" value="'+esc(payment?today():source?.date||proposal?.rows[0].date||today())+'"></label>'+
   '<label>Stav<select name="status">'+choiceOptions(Object.entries(paymentStatuses),terms?.status||'active')+'</select></label>'+
   '<button>Uložit pravidelnou platbu</button>'+
-  (payment||source?'<button type="button" onclick="recurringEdit=null;recurringSource=null;render()">Zrušit úpravu</button>':'')+'</form>';
+  (payment||source||proposal?'<button type="button" onclick="recurringEdit=null;recurringSource=null;recurringProposal=null;render()">Zrušit úpravu</button>':'')+'</form>';
 }
 async function saveRecurring(event){
  const values=form(event),engine=window.rfRecurring;
@@ -48,15 +85,20 @@ async function saveRecurring(event){
   return alert('Tento výdaj už je přiřazený k pravidelné platbě.');
  const fields=vehicleFields({cat:values.cat,subcategory:values['recurring-subcategory'],vehicle:values['recurring-vehicle']});
  const change={from:values.from,cents,interval,frequency:values.frequency,status:values.status};
+ const proposal=recurringProposal&&currentRecurringSuggestions().find(item=>item.key===recurringProposal);
+ if(recurringProposal&&!proposal)return alert('Návrh se změnil. Otevři ho znovu.');
+ const history=proposal&&values.from===due?engine.suggestionHistory(proposal.rows,due,change):null;
+ if(proposal&&!history&&!confirm('Historické úhrady časově neodpovídají plánu. Uložit platbu bez jejich propojení?'))return;
  const changes=[...(payment?.changes||[]).filter(entry=>entry.from!==change.from),change].sort((a,b)=>a.from.localeCompare(b.from));
- const record={id:payment?.id||uid(),name,due,person:values.person.trim(),cat:values.cat,...fields,changes,
-  links:payment?.links||(source?[{expense:source.id,due:source.date}]:[])};
+ const record={id:payment?.id||uid(),name,due,person:values.person.trim(),cat:values.cat,...fields,changes:history?.changes||changes,
+  links:history?.links||payment?.links||(source?[{expense:source.id,due:source.date}]:[])};
  const previous=db.recurringV2;
  const next=[...(previous||[]).filter(item=>item.id!==record.id),record];
+ if(!engine.validRecurringSnapshot(next))return alert('Zkontroluj údaje platby a její vazby na transakce.');
  db.recurringV2=next;
  try{await window.rfVaultState.write('rf1',db);}
  catch(error){if(db.recurringV2===next)db.recurringV2=previous;return alert('Platbu se nepodařilo uložit: '+error.message);}
- recurringEdit=null;recurringSource=null;render();
+ recurringEdit=null;recurringSource=null;recurringProposal=null;render();
  void syncRecurringPayments();
 }
 function recurringNextMonth(month,step){
@@ -77,7 +119,7 @@ function recurringPlanning(){
    '<p>'+esc([payment.cat,payment.subcategory,payment.vehicle,payment.person,engine.paymentStatuses[current.status]].filter(Boolean).join(' · '))+'</p>'+
    '<p>Poslední úhrada '+esc(last||'—')+' · Další splatnost '+esc(next?.due||'—')+'</p>'+
    '<ul>'+payment.changes.map(change=>'<li>'+esc(change.from)+' · '+money(change.cents/100)+' · '+esc(engine.paymentStatuses[change.status])+'</li>').join('')+'</ul>'+
-   '<button type="button" onclick="recurringEdit=\''+esc(payment.id)+'\';recurringSource=null;render()">Upravit platbu</button></details>';
+   '<button type="button" onclick="recurringEdit=\''+esc(payment.id)+'\';recurringSource=null;recurringProposal=null;render()">Upravit platbu</button></details>';
  }).join('');
  const monthly=payments.map(payment=>{
   const terms=engine.termsOn(payment,now);
@@ -90,7 +132,7 @@ function recurringPlanning(){
  const rangeEnd=recurringNextMonth(month,recurringRange==='year'?12:1)+'-01';
  const calendar=engine.calendarPayments(payments,month+'-01',rangeEnd,now,db.expenses)
   .filter(row=>!recurringCategory||row.payment.cat===recurringCategory);
- return recurringSection('payments','Pravidelné platby','<p id="recurringSyncStatus" role="status">'+esc(recurringSyncMessage)+'</p>'+paymentList+recurringEditor(edited))+
+ return recurringSection('payments','Pravidelné platby','<p id="recurringSyncStatus" role="status">'+esc(recurringSyncMessage)+'</p>'+paymentList+recurringEditor(edited))+recurringSuggestionsPanel()+
   recurringSection('reserve','Finanční rezervy',
    '<p>Doporučená měsíční rezerva '+money(monthly.reduce((total,row)=>total+row.cents,0)/100)+'</p>'+
    [...byCategory].map(([cat,cents])=>line(esc(cat),money(cents/100))).join('')+

@@ -16,7 +16,7 @@ Produkční web používá verzi 1.8.5. Plánování již obsahuje jednoduché p
 - Produkce 1.8.5. Verze 2.0 až 2.3 nejsou nasazené.
 - První rozpracovaná část 2.0 obsahuje výpočty a samostatnou místní evidenci pravidelných plateb v Plánování.
 - Synchronizace pravidelných plateb je implementovaná a otestovaná na API. Záznam má vlastní klíč oddělený od původních plánů. Nezávislé změny se sloučí podle ID, souběžné rozdílné úpravy stejného záznamu se zastaví a obě verze zůstanou dostupné v původním úložišti.
-- Před uvolněním 2.0 zbývají návrhy nových pravidelných plateb z bankovní historie a kontrola synchronizace na obou fyzických telefonech.
+- Před uvolněním 2.0 zbývá ověřit synchronizaci na obou fyzických telefonech a přenášet také rozhodnutí o odmítnutých a ignorovaných návrzích.
 - 2.1 až 2.3 následují po ověření 2.0.
 
 ### Ověření první části 2.0
@@ -28,3 +28,5 @@ Produkční web používá verzi 1.8.5. Plánování již obsahuje jednoduché p
 - Náhled bankovního importu nabízí přiřazení k evidované pravidelné platbě. Test v Chromium potvrdil ruční schválení vazby a volitelnou změnu částky od následující splátky.
 
 - Přehled přepíná mezi skutečnými výdaji a měsíčními náklady. Spárované úhrady nahrazuje výpočet v haléřích, s označením budoucích odhadů. Projekce se promítá do součtu, grafů, měsíčního vývoje a statistik vozidel. Historie výdajů zůstává zdrojem skutečných transakcí.
+
+- Plánování navrhuje platby ze série nejméně tří podobných bankovních transakcí. Test v Chromium ověřil, že se žádná platba nevytvoří před schválením, návrh lze upravit a schválením se propojí původní úhrady. Odmítnuté a trvale ignorované návrhy se zatím ukládají do trezoru daného zařízení.

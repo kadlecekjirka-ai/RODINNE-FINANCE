@@ -81,3 +81,20 @@ test('projects monthly costs without duplicating repayments and separates foreca
  assert.equal(annual.reduce((total,row)=>total+row.amount,0),5620);
  assert.equal(expenses[0].amount,6000);
 });
+
+test('suggests a monthly bank series, learns dismissal and preserves observed amounts on approval',async()=>{
+ const {suggestRecurringPayments,suggestionHistory}=await import('../recurring-payments.js');
+ const rows=['2026-01-31','2026-02-27','2026-03-31','2026-04-30'].map((date,index)=>({
+  id:crypto.randomUUID(),date,note:'POJIŠTĚNÍ DOMU',bankCode:String(index).repeat(64),
+  cat:'Pojištění',person:'Jiří',amount:index<2?100:115,
+ }));
+ const [suggestion]=suggestRecurringPayments(rows.slice(0,3),[]);
+ assert.equal(suggestion.frequency,'monthly');
+ assert.deepEqual(suggestRecurringPayments(rows.slice(0,3),[],{[suggestion.key]:{through:'2026-03-31'}}),[]);
+ assert.equal(suggestRecurringPayments(rows,[],{[suggestion.key]:{through:'2026-03-31'}}).length,1);
+ assert.deepEqual(suggestRecurringPayments(rows,[],{[suggestion.key]:{ignored:true}}),[]);
+ assert.deepEqual(suggestRecurringPayments(rows,[{links:[{expense:rows[0].id}]}]),[]);
+ const result=suggestionHistory(suggestion.rows,rows[0].date,{interval:{unit:'month',count:1},frequency:'monthly',status:'active',cents:11500});
+ assert.deepEqual(result.links.map(link=>link.due),['2026-01-31','2026-02-28','2026-03-31']);
+ assert.deepEqual(result.changes.map(change=>change.cents),[10000,11500]);
+});

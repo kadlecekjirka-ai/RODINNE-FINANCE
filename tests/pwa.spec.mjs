@@ -889,3 +889,25 @@ test('switches the overview to monthly costs without editing transaction history
  await expect(page.locator('#overviewCostTotal')).toHaveCount(0);
  expect(await page.evaluate(()=>db.expenses.map(expense=>expense.amount))).toEqual([6000]);
 });
+
+test('shows bank-derived suggestions for review and links history only after approval',async({page})=>{
+ await page.goto('/');
+ await openVault(page);
+ await page.evaluate(()=>{
+  db.expenses=['2026-01-15','2026-02-15','2026-03-15'].map((date,index)=>({
+   id:crypto.randomUUID(),date,amount:300,note:'Internet domu',person:'Jiří',
+   cat:'Internet',bankCode:String(index).repeat(64),
+  }));
+ });
+ await page.getByRole('button',{name:'Plánování',exact:true}).click();
+ await page.getByText('Návrhy pravidelných plateb (1)',{exact:true}).click();
+ await page.getByText(/Internet domu · 300/).click();
+ expect(await page.evaluate(()=>db.recurringV2??[])).toHaveLength(0);
+ await page.getByRole('button',{name:'Otevřít návrh k úpravě'}).click();
+ await page.getByLabel('Název platby').fill('Internet domácnosti');
+ await page.getByRole('button',{name:'Uložit pravidelnou platbu'}).click();
+ await expect(page.getByText(/Internet domácnosti · 300/)).toBeVisible();
+ expect(await page.evaluate(()=>db.recurringV2[0].links.length)).toBe(3);
+ expect(await page.evaluate(()=>db.expenses.length)).toBe(3);
+ await expect(page.getByText('Návrhy pravidelných plateb (0)',{exact:true})).toBeVisible();
+});
