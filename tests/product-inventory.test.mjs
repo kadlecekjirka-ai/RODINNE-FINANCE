@@ -1,0 +1,25 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {inventoryProducts,productPrices} from '../product-inventory.js';
+
+test('builds inventory once per receipt and compares equivalent weights',()=>{
+ const first={id:'a',sourceHash:'photo',shop:'Lidl',date:'2026-01-01',items:[
+  {name:'Jablka',qty:500,unit:'g',amount:20,cat:'Ovoce'},
+  {name:'Sleva',qty:1,unit:'ks',amount:-2,discount:true},
+ ]};
+ const second={id:'b',shop:'Albert',date:'2026-01-02',items:[
+  {name:' JABLKA ',qty:1,unit:'kg',amount:30,cat:'Ovoce'},
+  {name:'Jablka',qty:1,unit:'bal',amount:60,cat:'Ovoce'},
+ ]};
+ const products=inventoryProducts([first,{...first,id:'duplicate'},second],[{receiptId:'a',person:'Jiří'}]);
+ assert.equal(products.length,2);
+ const weight=products.find(product=>product.unit==='kg');
+ const history=productPrices(weight.purchases);
+ assert.equal(history.sorted.length,2);
+ assert.equal(history.sorted[1].person,'Jiří');
+ assert.equal(history.latest.receiptId,'b');
+ assert.equal(history.min,30);
+ assert.equal(history.max,40);
+ assert.equal(history.average,50/1.5);
+ assert.equal(history.shops.length,2);
+});
