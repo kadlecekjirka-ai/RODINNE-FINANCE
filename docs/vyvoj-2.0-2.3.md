@@ -1,0 +1,25 @@
+# Rodinné finance 2.0 až 2.3
+
+## Výchozí stav a technický návrh
+
+Produkční web používá verzi 1.8.5. Plánování již obsahuje jednoduché plánované platby v `db.plans`, nákupy používají `db.shopping` a účtenky mají potvrzené položky. Stávající synchronizace seznamů používá verze a odmítá souběžné přepsání. Šifrovaná záloha obsahuje snímek místní databáze.
+
+- **2.0.** Nová kolekce pravidelných plateb má stabilní ID, interval s jednotkou, první splatnost a chronologické změny účinné od konkrétního dne. Vazby evidují ID skutečných výdajů a splátku, kterou kryjí. Jedna transakce smí patřit jedné platbě. Stávající plány a výdaje se nemění. Převod starého plánu na pravidelnou platbu musí být výslovný, protože starý plán obsahuje nejbližší splatnost, ale ne úplnou historii.
+- Výpočty pracují s haléři a kalendářními dny. U měsíčního modelu se celá měsíční sazba určí z intervalu a změny během měsíce ji rozdělí podle počtu dní. Roční sazba z týdenních plateb používá 52 týdnů. Splatnosti používají kalendářní interval s omezením na poslední den krátkého měsíce. Skutečné výdaje nahrazují pouze potvrzené vazby. Rozpočítané řádky se generují při zobrazení. Budoucí část se označí jako odhad.
+- **Synchronizace 2.0 a dalších verzí.** Použít stávající autentizaci domácnosti a kontrolu verzí. Nová data držet v samostatných verzovaných záznamech, aby starý klient nemohl nové údaje přepsat změnou původního seznamu. Zápis vazby musí být atomický s kontrolou jedinečnosti ID výdaje. Před nasazením ověřit párování, odstranění a obnovu, souběžné úpravy ze dvou zařízení, opakování po přerušení a načtení zálohy s novým i starším obsahem.
+- **2.1.** Nákupy odvozovat z potvrzených účtenek podle ID účtenky a stabilního ID položky. Ruční pravidla sjednocení produktů evidovat samostatně. Ceny porovnávat v kompatibilních jednotkách, například kg s kg. 
+- **2.2.** Doporučení odvozovat lokálně z historie potvrzených nákupů. Odložení, odmítnutí a vložení do sdíleného seznamu musí být opakovatelné bez duplicit.
+- **2.3.** Zásoby evidovat po dávkách s místem, jednotkou, datem a zdrojem expirace. Změny zásob vést přes explicitní přírůstky a úbytky. Přidání téže položky účtenky používat jako idempotentní operaci.
+
+## Stav
+
+- Produkce 1.8.5. Verze 2.0 až 2.3 nejsou nasazené.
+- První rozpracovaná část 2.0 obsahuje výpočty a samostatnou místní evidenci pravidelných plateb v Plánování.
+- Před uvolněním 2.0 zbývá synchronizace nových záznamů, návrhy z bankovní historie, párování při importu a úplné zapojení měsíčních nákladů do všech výstupů.
+- 2.1 až 2.3 následují po ověření 2.0.
+
+### Ověření první části 2.0
+
+- Automatické testy ověřují roční, čtvrtletní, víceleté a týdenní sazby, změnu ceny během měsíce, pozastavení a kalendářní splatnosti na konci měsíce.
+- Test v Chromium ověřuje vytvoření roční platby 6 000 Kč, rezervu 500 Kč, zachování platby po opětovném odemknutí trezoru a absenci nových výdajů i starších plánů.
+- Před uvolněním ještě ověřit obnovu zálohy s novým záznamem, synchronizaci na dvou zařízeních a ovládání na fyzickém Androidu a iPhonu.

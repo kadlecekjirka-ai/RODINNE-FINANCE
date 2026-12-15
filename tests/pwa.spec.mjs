@@ -821,3 +821,24 @@ test('opens the bank file picker directly and uses editable per-user defaults be
  expect(saved.pendingStatementMonths).toEqual([{month:'2026-11',user:'one',household:'home'}]);
  expect(Object.values(saved.bankImportDefaults)).toEqual(['RB – osobní']);
 });
+
+test('keeps annual recurring payments in the vault without creating expenses',async ({page})=>{
+ await page.goto('/');
+ await openVault(page);
+ await page.getByRole('button',{name:'Plánování',exact:true}).click();
+ await page.getByText('Pravidelné platby',{exact:true}).click();
+ const panel=page.locator('[data-recurring-panel="payments"]');
+ await panel.getByLabel('Název platby').fill('Pojištění domu');
+ await panel.getByLabel('Částka Kč').fill('6000');
+ await panel.getByLabel('Frekvence').selectOption('annual');
+ await panel.getByRole('button',{name:'Uložit pravidelnou platbu'}).click();
+ await expect(panel.getByText(/Pojištění domu/)).toBeVisible();
+ await page.reload();
+ await openVault(page);
+ await page.getByRole('button',{name:'Plánování',exact:true}).click();
+ await page.getByText('Pravidelné platby',{exact:true}).click();
+ await expect(panel.getByText(/Pojištění domu/)).toBeVisible();
+ await page.getByText('Finanční rezervy',{exact:true}).click();
+ await expect(page.getByText(/Doporučená měsíční rezerva 500/)).toBeVisible();
+ expect(await page.evaluate(()=>[db.expenses.length,db.plans.length])).toEqual([0,0]);
+});

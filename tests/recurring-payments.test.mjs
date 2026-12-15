@@ -1,0 +1,33 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {calendarPayments,monthRate,monthlyCost,occurrence} from '../recurring-payments.js';
+
+test('normalizes annual, quarterly and multiyear costs in cents',()=>{
+ assert.equal(monthRate(600000,{unit:'year',count:1}),50000);
+ assert.equal(monthRate(120000,{unit:'month',count:3}),40000);
+ assert.equal(monthRate(360000,{unit:'year',count:2}),15000);
+ assert.equal(monthRate(1200,{unit:'week',count:1}),5200);
+});
+test('honors historical prices, partial months and a pause',()=>{
+ const interval={unit:'month',count:1};
+ const payment={changes:[
+  {from:'2026-01-01',cents:31000,interval,status:'active'},
+  {from:'2026-01-16',cents:62000,interval,status:'active'},
+  {from:'2026-02-01',cents:62000,interval,status:'paused'},
+ ]};
+ assert.equal(monthlyCost(payment,'2025-12'),0);
+ assert.equal(monthlyCost(payment,'2026-01'),47000);
+ assert.equal(monthlyCost(payment,'2026-02'),0);
+});
+test('clamps short months without shifting the original day and tracks confirmed repayments',()=>{
+ const interval={unit:'month',count:1};
+ assert.equal(occurrence('2026-01-31',interval,1),'2026-02-28');
+ assert.equal(occurrence('2026-01-31',interval,2),'2026-03-31');
+ const p={name:'Záloha',due:'2026-01-31',changes:[{from:'2026-01-01',cents:30000,interval,status:'active'}],
+  links:[{expense:'paid',due:'2026-01-31'}]};
+ const rows=calendarPayments([p],'2026-01-01','2026-05-01','2026-03-27',[{id:'paid'}]);
+ assert.deepEqual(rows.map(row=>[row.due,row.status]),[
+  ['2026-01-31','Uhrazeno'],['2026-02-28','Po splatnosti'],
+  ['2026-03-31','Blížící se splatnost'],['2026-04-30','Čeká na úhradu'],
+ ]);
+});

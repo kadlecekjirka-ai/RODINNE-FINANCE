@@ -50,7 +50,7 @@ function expenseBreakdown(rows,state=breakdown){
   html+='<h4>Detail výdaje</h4>'+line(esc(current.date),money(current.amount))+
    '<p>'+esc(current.note||'Výdaj bez poznámky')+'</p>'+
    '<p>'+esc([current.cat,current.subcategory,current.vehicle,current.type,current.person].filter(Boolean).join(' · '))+'</p>'+
-   '<div class="breakdown-toolbar">'+breakdownButton('edit',current.id,'Upravit výdaj')+
+   '<div class="breakdown-toolbar">'+breakdownButton('edit',current.id,'Upravit výdaj')+breakdownButton('recurring',current.id,'Vytvořit pravidelnou platbu')+
    breakdownButton('back','','Zpět na transakce')+
    (receipt?breakdownButton('receipt','','Zobrazit účtenku','aria-expanded="'+state.receipt+'"'):'')+'</div>';
   if(receipt&&state.receipt){
@@ -92,6 +92,7 @@ function handleExpenseBreakdown(event){
  }
  const {breakdownAction:action,breakdownValue:value}=control.dataset;
  if(action==='file'){void openReceipt(value);return;}
+ if(action==='recurring'){startRecurringFromExpense(value);return;}
  if(action==='edit'){drillEdit=state;page='Výdaje';editExpense(value);return;}
  if(action==='category'||action==='close'){
   Object.assign(state,{category:action==='close'?null:value,subcategory:null,expense:null,receipt:false});
