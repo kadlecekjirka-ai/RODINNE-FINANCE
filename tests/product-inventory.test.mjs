@@ -39,3 +39,19 @@ test('merges explicitly named variants, converts pack sizes and splits by changi
  assert.equal(merged[0].purchases[0].originalName,'Rýže 500 g');
  assert.equal(inventoryProducts(receipts,[],{...aliases,[keys[0]]:'Rýže dlouhozrnná'}).length,2);
 });
+
+test('allocates only confirmed discounts without changing the saved receipt',async()=>{
+ const {discountRuleKey}=await import('../product-inventory.js');
+ const receipt={id:'a',shop:'Lidl',date:'2026-03-01',items:[
+  {name:'Jablka',qty:1,unit:'kg',amount:40},
+  {name:'Sleva',qty:1,unit:'ks',amount:-10,discount:true},
+ ]};
+ const key=discountRuleKey(receipt,1);
+ assert.equal(inventoryProducts([receipt])[0].purchases[0].unitPrice,40);
+ const [product]=inventoryProducts([receipt],[],{}, {[key]:0});
+ assert.equal(product.purchases[0].discount,10);
+ assert.equal(product.purchases[0].unitPrice,30);
+ assert.equal(receipt.items[0].amount,40);
+ const changed={...receipt,items:[{...receipt.items[0],amount:45},receipt.items[1]]};
+ assert.equal(inventoryProducts([changed],[],{}, {[key]:0})[0].purchases[0].amount,45);
+});

@@ -4,7 +4,7 @@ const units = new Map([
 ]);
 const normalize = value => String(value ?? '').normalize('NFC').trim().replace(/\s+/gu,' ').toLocaleLowerCase('cs');
 
-export function inventoryProducts(receipts, expenses = [], aliases = {}) {
+export function inventoryProducts(receipts, expenses = [], aliases = {}, discountAssignments = {}) {
  const seen = new Set(), products = new Map();
  const people = new Map(expenses.filter(expense => expense.receiptId && expense.person)
   .map(expense => [expense.receiptId, expense.person]));
@@ -12,6 +12,7 @@ export function inventoryProducts(receipts, expenses = [], aliases = {}) {
   const identities = [receipt.id, receipt.hash, receipt.sourceHash].filter(Boolean);
   if (!receipt.id || !Array.isArray(receipt.items) || identities.some(id => seen.has(id))) continue;
   identities.forEach(id => seen.add(id));
+  const discounts = assignReceiptDiscounts(receipt,discountAssignments);
   for (const [index,item] of receipt.items.entries()) {
    const name = normalize(item.name), unit = normalize(item.unit);
    if (!name || item.discount || item.amount < 0 || !Number.isFinite(item.amount) ||
@@ -25,11 +26,13 @@ export function inventoryProducts(receipts, expenses = [], aliases = {}) {
    const key = JSON.stringify([normalize(displayName),category,baseUnit]);
    if (!products.has(key)) products.set(key,{key,name:displayName,category,unit:baseUnit,purchases:[]});
    const quantity = item.qty * (packSize || scale);
+   const discount=(discounts.get(index)||0)/100;
+   const amount=(Math.round(item.amount*100)-Math.round(discount*100))/100;
    products.get(key).purchases.push({
     id:JSON.stringify([receipt.id,item.id ?? index]),receiptId:receipt.id,sourceKey,packSize,
     originalName:item.name,shop:receipt.shop,date:receipt.date,
-    person:receipt.person || people.get(receipt.id) || '',quantity,amount:item.amount,
-    unitPrice:baseUnit ? item.amount / quantity : null,
+    person:receipt.person || people.get(receipt.id) || '',quantity,amount,discount,
+    unitPrice:baseUnit ? amount / quantity : null,
    });
   }
  }
@@ -54,4 +57,30 @@ export function productPrices(purchases){
   min:prices.length?Math.min(...prices):null,max:prices.length?Math.max(...prices):null,
   shops:[...shops].map(([name,value])=>({name,price:value.amount/value.quantity})),
  };
+}
+
+export function discountRows(receipt){
+ return (receipt.items||[]).flatMap((item,index)=>
+  Number.isFinite(item.amount)&&item.amount<0?[{index,name:item.name,amount:-item.amount}]:[]);
+}
+
+export function assignReceiptDiscounts(receipt, assignments={}){
+ const items=receipt.items||[];
+ const totals=new Map();
+ for(const discount of discountRows(receipt)){
+  const key=discountRuleKey(receipt,discount.index);
+  if(!Object.hasOwn(assignments,key))continue;
+  const index=assignments[key];
+  const item=items[index];
+  if(!item||item.discount||!Number.isFinite(item.amount)||item.amount<=0)continue;
+  const cents=(totals.get(index)||0)+Math.round(discount.amount*100);
+  if(cents>Math.round(item.amount*100))throw Error('Přiřazené slevy převyšují cenu položky.');
+  totals.set(index,cents);
+ }
+ return totals;
+}
+
+export function discountRuleKey(receipt,index){
+ const signature=(receipt.items||[]).map(item=>[item.name,item.amount,item.qty,item.unit]);
+ return JSON.stringify([receipt.id,signature,index]);
 }
