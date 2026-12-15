@@ -55,3 +55,18 @@ test('allocates only confirmed discounts without changing the saved receipt',asy
  const changed={...receipt,items:[{...receipt.items[0],amount:45},receipt.items[1]]};
  assert.equal(inventoryProducts([changed],[],{}, {[key]:0})[0].purchases[0].amount,45);
 });
+
+test('merges independent inventory rules and refuses conflicting edits',async()=>{
+ const {discountRuleKey,mergeInventorySettings,validInventorySettings}=await import('../product-inventory.js');
+ const key=JSON.stringify(['lidl','jablka','Ovoce','kg']);
+ const receipt={id:'a',items:[{name:'Jablka',amount:40,qty:1,unit:'kg'},{name:'Sleva',amount:-10,qty:1,unit:'ks'}]};
+ const discount=discountRuleKey(receipt,1);
+ const local={productAliases:{[key]:'Jablka'},productDiscountAssignments:{}};
+ const remote={productAliases:{},productDiscountAssignments:{[discount]:0}};
+ const merged=mergeInventorySettings(null,local,remote);
+ assert.equal(merged.productAliases[key],'Jablka');
+ assert.equal(merged.productDiscountAssignments[discount],0);
+ assert.equal(validInventorySettings(merged),true);
+ assert.deepEqual(mergeInventorySettings(merged,remote,merged),remote);
+ assert.throws(()=>mergeInventorySettings(null,local,{...remote,productAliases:{[key]:'Jablka červená'}}),/obou zařízeních/);
+});

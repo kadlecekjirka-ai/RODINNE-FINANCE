@@ -12,7 +12,7 @@ export function inventoryProducts(receipts, expenses = [], aliases = {}, discoun
   const identities = [receipt.id, receipt.hash, receipt.sourceHash].filter(Boolean);
   if (!receipt.id || !Array.isArray(receipt.items) || identities.some(id => seen.has(id))) continue;
   identities.forEach(id => seen.add(id));
-  const discounts = assignReceiptDiscounts(receipt,discountAssignments);
+  const discounts = assignReceiptDiscounts(receipt,discountAssignments,{strict:false});
   for (const [index,item] of receipt.items.entries()) {
    const name = normalize(item.name), unit = normalize(item.unit);
    if (!name || item.discount || item.amount < 0 || !Number.isFinite(item.amount) ||
@@ -64,7 +64,7 @@ export function discountRows(receipt){
   Number.isFinite(item.amount)&&item.amount<0?[{index,name:item.name,amount:-item.amount}]:[]);
 }
 
-export function assignReceiptDiscounts(receipt, assignments={}){
+export function assignReceiptDiscounts(receipt, assignments={}, {strict=true}={}){
  const items=receipt.items||[];
  const totals=new Map();
  for(const discount of discountRows(receipt)){
@@ -74,8 +74,12 @@ export function assignReceiptDiscounts(receipt, assignments={}){
   const item=items[index];
   if(!item||item.discount||!Number.isFinite(item.amount)||item.amount<=0)continue;
   const cents=(totals.get(index)||0)+Math.round(discount.amount*100);
-  if(cents>Math.round(item.amount*100))throw Error('Přiřazené slevy převyšují cenu položky.');
   totals.set(index,cents);
+ }
+ for(const [index,cents] of totals){
+  if(cents<=Math.round(items[index].amount*100))continue;
+  if(strict)throw Error('Přiřazené slevy převyšují cenu položky.');
+  totals.delete(index);
  }
  return totals;
 }
@@ -83,4 +87,42 @@ export function assignReceiptDiscounts(receipt, assignments={}){
 export function discountRuleKey(receipt,index){
  const signature=(receipt.items||[]).map(item=>[item.name,item.amount,item.qty,item.unit]);
  return JSON.stringify([receipt.id,signature,index]);
+}
+
+export const inventoryFields=['productAliases','productDiscountAssignments'];
+
+export function validInventorySettings(data){
+ return data && inventoryFields.every(field=>{
+  const values=data[field];
+  if(!values||typeof values!=='object'||Array.isArray(values))return false;
+  const entries=Object.entries(values);
+  return entries.length<=2000&&entries.every(([key,value])=>{
+   if(key.length>60000)return false;
+   try{
+    const parts=JSON.parse(key);
+    if(!Array.isArray(parts))return false;
+    return field==='productAliases'
+     ?parts.length===4&&parts.every(part=>typeof part==='string')&&
+      typeof value==='string'&&value.length<=160&&!!value.trim()
+     :parts.length===3&&typeof parts[0]==='string'&&Array.isArray(parts[1])&&
+      Number.isInteger(parts[2])&&parts[2]>=0&&parts[2]<parts[1].length&&
+      Number.isInteger(value)&&value>=0&&value<parts[1].length;
+   }catch{return false;}
+  });
+ });
+}
+
+export function mergeInventorySettings(base,local,remote){
+ return Object.fromEntries(inventoryFields.map(field=>{
+  const baseline=base?.[field]||{},current=local?.[field]||{},cloud=remote?.[field]||{};
+  const merged=new Map();
+  for(const key of new Set([...Object.keys(baseline),...Object.keys(current),...Object.keys(cloud)].sort())){
+   const before=baseline[key],device=current[key],server=cloud[key];
+   if(device!==before&&server!==before&&device!==server)
+    throw Error('Stejné pravidlo inventáře bylo upraveno na obou zařízeních. Obě úpravy jsou zachovány.');
+   const value=device===before?server:device;
+   if(value!==undefined)merged.set(key,value);
+  }
+  return [field,Object.fromEntries(merged)];
+ }));
 }

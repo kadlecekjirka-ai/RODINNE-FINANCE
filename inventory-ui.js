@@ -20,6 +20,7 @@ async function saveInventoryName(event){
  try{await window.rfVaultState.write('rf1',db);}
  catch(error){db.productAliases=previous;return alert(error.message);}
  inventoryEditing='';render();
+ void syncInventorySettings();
 }
 function inventoryNameForm(product,products){
  const variants=new Map(product.purchases.map(row=>[row.sourceKey,[row.originalName,row.shop].filter(Boolean).join(' · ')]));
@@ -50,6 +51,7 @@ async function saveInventoryDiscounts(event,receiptId){
  try{await window.rfVaultState.write('rf1',db);}
  catch(error){db.productDiscountAssignments=previous;return alert(error.message);}
  render();
+ void syncInventorySettings();
 }
 function inventoryDiscounts(){
  const engine=window.rfInventory;
@@ -74,7 +76,7 @@ function inventoryView(){
  const products=inventoryProducts();
  return '<section><details '+(inventoryExpanded?'open':'')+
   ' ontoggle="if(this.isConnected)inventoryExpanded=this.open"><summary>Inventář produktů a historie cen</summary>'+
-  inventoryDiscounts()+(products.length?products.map(product=>{
+  '<p id="inventorySyncStatus" role="status">'+esc(inventorySyncMessage)+'</p>'+inventoryDiscounts()+(products.length?products.map(product=>{
    const prices=engine.productPrices(product.purchases);
    const price=value=>value===null?'—':money(value)+' / '+esc(product.unit);
    return '<details '+(inventoryEditing===product.key?'open':'')+'><summary>'+esc(product.name)+' · '+prices.sorted.length+' nákupů</summary>'+
@@ -97,3 +99,68 @@ function inventoryView(){
   }).join(''):'<p>Produkty se zobrazí po uložení první účtenky s položkami.</p>')+
   '</details></section>';
 }
+
+let inventorySyncBusy=false;
+let inventorySyncMessage='Pravidla inventáře jsou uložená v trezoru.';
+function showInventorySync(message){
+ inventorySyncMessage=message;
+ const status=document.getElementById('inventorySyncStatus');
+ if(status)status.textContent=message;
+}
+async function syncInventorySettings(){
+ const token=window.rfAuthToken?.();
+ if(inventorySyncBusy||!token||!window.rfApiOrigin||!navigator.onLine||
+    !window.rfVaultStore.isUnlocked()||window.rfInitializingSync||window.rfWorkBusy?.())return;
+ inventorySyncBusy=true;
+ const state=window.rfVaultState;
+ const sameSession=()=>window.rfAuthToken()===token&&window.rfVaultStore.isUnlocked();
+ const fields=window.rfInventory.inventoryFields;
+ const snapshot=()=>Object.fromEntries(fields.map(field=>[field,db[field]]));
+ const same=(left,right)=>JSON.stringify(left)===JSON.stringify(right);
+ async function request(body){
+  if(!sameSession())throw Error('Přihlášení se změnilo.');
+  const response=await fetch(window.rfApiOrigin+'/sync/product-inventory',{
+   method:body?'POST':'GET',cache:'no-store',signal:AbortSignal.timeout(20000),
+   headers:{Authorization:'Bearer '+token,...(body?{'Content-Type':'application/json'}:{})},
+   body:body?JSON.stringify(body):undefined,
+  });
+  if(response.status===409)throw Error('Cloud se mezitím změnil. Synchronizace se zopakuje.');
+  if(response.status===404)throw Error('Sdílení inventáře vyžaduje novější verzi serveru.');
+  if(!response.ok)throw Error('Synchronizace inventáře se nezdařila (HTTP '+response.status+').');
+  return response.json();
+ }
+ try{
+  const sharing=await state.read('rf-sync-v1');
+  if(!sharing||!sameSession())return;
+  const remote=await request();
+  const baseline=db.productInventorySync;
+  if(!sameSession()||window.rfWorkBusy?.())return;
+  if(remote.household!==sharing.household||(baseline&&baseline.household!==remote.household))
+   throw Error('Pravidla inventáře patří jiné domácnosti.');
+  if(baseline?.version>remote.version)throw Error('Cloud má starší data. Místní pravidla zůstala zachována.');
+  const local=snapshot();
+  const data=window.rfInventory.mergeInventorySettings(baseline?.data,local,remote.data);
+  for(const receipt of db.receipts||[])window.rfInventory.assignReceiptDiscounts(receipt,data.productDiscountAssignments);
+  const {version}=same(data,remote.data)?remote:await request({household:remote.household,version:remote.version,data});
+  if(!sameSession()||fields.some(field=>local[field]!==db[field])||baseline!==db.productInventorySync)return;
+  if(!same(local,data)||baseline?.version!==version){
+   const next={household:remote.household,version,data};
+   Object.assign(db,data,{productInventorySync:next});
+   try{await state.write('rf1',db);}
+   catch(error){
+    for(const field of fields)if(db[field]===data[field])db[field]=local[field];
+    if(db.productInventorySync===next)db.productInventorySync=baseline;
+    throw error;
+   }
+   if(page==='Nákupy')window.rfSyncRender?.();
+  }
+  showInventorySync('Pravidla inventáře jsou synchronizovaná.');
+ }catch(error){showInventorySync(error.message);}
+ finally{inventorySyncBusy=false;}
+}
+window.addEventListener('online',syncInventorySettings);
+addEventListener('click',event=>{
+ if(event.target.closest?.('#nav button')?.textContent==='Nákupy')
+  queueMicrotask(syncInventorySettings);
+},true);
+setInterval(syncInventorySettings,30000);

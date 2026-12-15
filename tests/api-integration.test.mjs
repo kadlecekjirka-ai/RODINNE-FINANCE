@@ -332,3 +332,18 @@ test('shares recurring payments within a household and rejects stale versions an
  assert.deepEqual((await (await request(path,{token:partner})).json()).decisions,{[key]:{ignored:true,through:'2027-01-01'}});
  assert.equal((await (await request('/sync/settings',{token:first})).json()).plans,null);
 });
+
+test('shares inventory settings through the household with version checks',async()=>{
+ const {env,request,payload,login}=fixture();
+ assert.equal((await request('/setup',{body:{...payload,setup:env.SETUP_SECRET}})).status,201);
+ const first=await login(payload),second=await login(payload);
+ const household=(await (await request('/me',{token:first})).json()).household_id;
+ const path='/sync/product-inventory';
+ const key=JSON.stringify(['lidl','jablka','Ovoce','kg']);
+ const data={productAliases:{[key]:'Jablka'},productDiscountAssignments:{}};
+ assert.equal((await request(path)).status,401);
+ assert.equal((await request(path,{token:first,body:{household:'other',version:0,data}})).status,403);
+ assert.equal((await request(path,{token:first,body:{household,version:0,data}})).status,200);
+ assert.deepEqual(await (await request(path,{token:second})).json(),{household,version:1,data});
+ assert.equal((await request(path,{token:second,body:{household,version:0,data}})).status,409);
+});
