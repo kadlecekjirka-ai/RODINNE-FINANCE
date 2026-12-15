@@ -4,7 +4,7 @@ const units = new Map([
 ]);
 const normalize = value => String(value ?? '').normalize('NFC').trim().replace(/\s+/gu,' ').toLocaleLowerCase('cs');
 
-export function inventoryProducts(receipts, expenses = []) {
+export function inventoryProducts(receipts, expenses = [], aliases = {}) {
  const seen = new Set(), products = new Map();
  const people = new Map(expenses.filter(expense => expense.receiptId && expense.person)
   .map(expense => [expense.receiptId, expense.person]));
@@ -16,13 +16,17 @@ export function inventoryProducts(receipts, expenses = []) {
    const name = normalize(item.name), unit = normalize(item.unit);
    if (!name || item.discount || item.amount < 0 || !Number.isFinite(item.amount) ||
        !Number.isFinite(item.qty) || item.qty <= 0) continue;
-   const [baseUnit,scale] = units.get(unit) ?? [unit,1];
+   const packaging = ['ks','bal'].includes(unit) && name.match(/(?:^|\s)(\d+(?:[.,]\d+)?)\s*(kg|g|l|ml)$/u);
+   const [baseUnit,scale] = units.get(packaging ? packaging[2] : unit) ?? [unit,1];
+   const packSize = packaging ? Number(packaging[1].replace(',','.')) * scale : null;
    const category = item.cat || 'Bez kategorie';
-   const key = JSON.stringify([name,category,baseUnit]);
-   if (!products.has(key)) products.set(key,{name:item.name,category,unit:baseUnit,purchases:[]});
-   const quantity = item.qty * scale;
+   const sourceKey = JSON.stringify([normalize(receipt.shop),name,category,baseUnit]);
+   const displayName = Object.hasOwn(aliases,sourceKey) ? aliases[sourceKey] : item.name;
+   const key = JSON.stringify([normalize(displayName),category,baseUnit]);
+   if (!products.has(key)) products.set(key,{key,name:displayName,category,unit:baseUnit,purchases:[]});
+   const quantity = item.qty * (packSize || scale);
    products.get(key).purchases.push({
-    id:JSON.stringify([receipt.id,item.id ?? index]),receiptId:receipt.id,
+    id:JSON.stringify([receipt.id,item.id ?? index]),receiptId:receipt.id,sourceKey,packSize,
     originalName:item.name,shop:receipt.shop,date:receipt.date,
     person:receipt.person || people.get(receipt.id) || '',quantity,amount:item.amount,
     unitPrice:baseUnit ? item.amount / quantity : null,

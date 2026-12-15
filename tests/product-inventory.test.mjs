@@ -23,3 +23,19 @@ test('builds inventory once per receipt and compares equivalent weights',()=>{
  assert.equal(history.average,50/1.5);
  assert.equal(history.shops.length,2);
 });
+
+test('merges explicitly named variants, converts pack sizes and splits by changing one alias',()=>{
+ const receipts=[
+  {id:'a',shop:'Lidl',date:'2026-01-01',items:[{name:'Rýže 500 g',qty:2,unit:'ks',amount:40,cat:'Potraviny'}]},
+  {id:'b',shop:'Albert',date:'2026-01-02',items:[{name:'Rýže 1 kg',qty:1,unit:'ks',amount:55,cat:'Potraviny'}]},
+ ];
+ const original=inventoryProducts(receipts);
+ const keys=original.map(product=>product.purchases[0].sourceKey);
+ const aliases=Object.fromEntries(keys.map(key=>[key,'Rýže']));
+ const merged=inventoryProducts(receipts,[],aliases);
+ assert.equal(merged.length,1);
+ assert.deepEqual(merged[0].purchases.map(row=>row.unitPrice),[40,55]);
+ assert.equal(merged[0].purchases[0].packSize,.5);
+ assert.equal(merged[0].purchases[0].originalName,'Rýže 500 g');
+ assert.equal(inventoryProducts(receipts,[],{...aliases,[keys[0]]:'Rýže dlouhozrnná'}).length,2);
+});
