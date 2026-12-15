@@ -22,4 +22,4 @@ Produkční web používá verzi 1.8.5. Plánování již obsahuje jednoduché p
 
 - Automatické testy ověřují roční, čtvrtletní, víceleté a týdenní sazby, změnu ceny během měsíce, pozastavení a kalendářní splatnosti na konci měsíce.
 - Test v Chromium ověřuje vytvoření roční platby 6 000 Kč, rezervu 500 Kč, zachování platby po opětovném odemknutí trezoru a absenci nových výdajů i starších plánů.
-- Před uvolněním ještě ověřit obnovu zálohy s novým záznamem, synchronizaci na dvou zařízeních a ovládání na fyzickém Androidu a iPhonu.
+- Prošla obnova šifrované zálohy s výdajem a novou pravidelnou platbou v druhém profilu Chromium. Před uvolněním zbývá ověřit synchronizaci nových dat na dvou zařízeních a ovládání na fyzickém Androidu a iPhonu.

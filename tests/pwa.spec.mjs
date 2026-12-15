@@ -135,6 +135,14 @@ test('exports and restores a vault through the visible UI in two profiles',async
  await expect(page.locator('select[name="type"]')).toHaveValue('Pravidelné variabilní');
  await page.getByRole('button',{name:'Uložit',exact:true}).click();
  await expect(page.getByText('Rodinný nákup | Pečivo – Lidl, Napajedla')).toBeVisible();
+ await page.getByRole('button',{name:'Plánování',exact:true}).click();
+ await page.getByText('Pravidelné platby',{exact:true}).click();
+ const recurring=page.locator('[data-recurring-panel="payments"]');
+ await recurring.getByLabel('Název platby').fill('Povinné ručení');
+ await recurring.getByLabel('Částka Kč').fill('7500');
+ await recurring.getByLabel('Frekvence').selectOption('annual');
+ await recurring.getByRole('button',{name:'Uložit pravidelnou platbu'}).click();
+ await expect(recurring.getByText(/Povinné ručení ·/)).toBeVisible();
  await page.getByRole('button',{name:'Nastavení',exact:true}).click();
  await page.getByText('Účet, synchronizace a úložiště',{exact:true}).click();
  const downloaded=page.waitForEvent('download');
@@ -153,6 +161,9 @@ test('exports and restores a vault through the visible UI in two profiles',async
   await fresh.getByRole('button',{name:'Vytvořit trezor'}).click();
   await fresh.getByRole('button',{name:'Výdaje',exact:true}).click();
   await expect(fresh.getByText(/Pohonné hmoty · Ford Transit Custom · Rodinný nákup \| Pečivo – Lidl, Napajedla/)).toBeVisible();
+  await fresh.getByRole('button',{name:'Plánování',exact:true}).click();
+  await fresh.getByText('Pravidelné platby',{exact:true}).click();
+  await expect(fresh.locator('[data-recurring-panel="payments"]').getByText(/Povinné ručení ·/)).toBeVisible();
  }finally{await profile.close();}
 });
 
