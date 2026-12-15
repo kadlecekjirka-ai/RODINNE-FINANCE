@@ -22,6 +22,19 @@ self.addEventListener('activate', event => {
  })());
 });
 
+self.addEventListener('message', event => {
+ if (event.data?.type !== 'RF_ACTIVATE_UPDATE' || !event.source ||
+     !['update','update.html'].some(path => new URL(event.source.url).pathname === new URL(path, scope).pathname)) return;
+ event.waitUntil((async () => {
+  const clients = await self.clients.matchAll({type:'window', includeUncontrolled:true});
+  if (clients.some(client => client.id !== event.source.id)) {
+   event.source.postMessage({type:'RF_OTHER_TABS_OPEN'});
+   return;
+  }
+  await self.skipWaiting();
+ })());
+});
+
 self.addEventListener('fetch', event => {
  const {request} = event;
  const url = new URL(request.url);
