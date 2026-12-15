@@ -36,3 +36,13 @@ Produkční web používá verzi 1.8.5. Plánování již obsahuje jednoduché p
 - Test API ověřil načtení dříve uloženého formátu, přenos mezi dvěma účty a zachování trvalého ignorování při souběhu i při zápisu ze staršího klienta.
 - Test Chromium ověřil trvalé ignorování ve dvou samostatných profilech proti simulovanému serveru.
 - Na obou fyzických telefonech s testovacím sestavením ověřit založení a přenos jedné pravidelné platby, opětovné stažení bez duplicit, ignorování téhož návrhu a synchronizaci po návratu z offline režimu. Před nasazením zálohovat trezor a zaznamenat původní verzi Cloudflare Workera a sestavení aplikace pro návrat. Nasadit nejprve kompatibilní API a následně statickou aplikaci.
+
+### Kandidát 2.0.0-rc.1
+
+Sestavte statickou aplikaci a API ze stejného commitu. Pro zkoušku použijte samostatný HTTPS origin PWA a testovací API s oddělenými D1 a R2 podle [postupu přípravy prostředí](nasazeni-1.8.5.md#2-izolované-prostředí-cloudflare). Sestavení PWA použije origin testovacího API z `RF_API_ORIGIN`. Endpoint API `GET /` vrátí `version: "2.0.0-rc.1"` a `recurringPayments: true`. Synchronizace 2.0 používá existující tabulku plánů se samostatným klíčem `recurring-v2`. Kvůli nové funkci není potřeba měnit schéma D1.
+
+1. Na obou telefonech otevřete testovací PWA, vytvořte místní trezory a přihlaste dva různé testovací účty do stejné domácnosti. Zapněte sdílení výdajů.
+2. Na telefonu A v Plánování uložte roční platbu 6 000 Kč. Na telefonu B otevřete Plánování a ověřte přesně jeden záznam a doporučenou rezervu 500 Kč. Otevření zopakujte po zamknutí a odemknutí.
+3. Upravením částky offline na telefonu B ověřte přenos po připojení. Na obou telefonech zkontrolujte historii částky.
+4. V testovací domácnosti potvrďte párování jedné bankovní transakce. V Přehledu porovnejte skutečnou částku s rozpočítanou a ověřte, že se úhrada nepřičetla podruhé. Na druhém telefonu zkontrolujte stejný výsledek po synchronizaci.
+5. Dokončete kontrolu šifrované zálohy. Zaznamenejte výsledek zkoušky na obou telefonech před nasazením. Pro produkci použijte postup nasazení a návratu popsaný výše. Změnu verze i sestavení ověřte zvlášť pro PWA a API.
