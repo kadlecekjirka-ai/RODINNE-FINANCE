@@ -45,3 +45,23 @@ test('merges different offline payments and preserves conflicting versions',asyn
  assert.deepEqual(mergeRecurringPayments([first],[first],[{...first,name:'Pojištění domu'}]),[{...first,name:'Pojištění domu'}]);
  assert.throws(()=>mergeRecurringPayments([first],[{...first,name:'Pojištění A'}],[{...first,name:'Pojištění B'}]),/zachovány/);
 });
+
+test('suggests a matching repayment and applies a changed amount only to future instalments',async()=>{
+ const {repaymentCandidates,linkRepayment}=await import('../recurring-payments.js');
+ const payment={
+  id:crypto.randomUUID(),name:'Pojištění domu',due:'2026-01-31',cat:'Pojištění',person:'Jiří',
+  changes:[{from:'2026-01-01',frequency:'monthly',interval:{unit:'month',count:1},cents:10000,status:'active'}],
+  links:[],
+ };
+ const transaction={id:crypto.randomUUID(),date:'2026-02-27',amount:120,person:'Jiri',cat:'Pojištění',note:'Platba POJIŠTĚNÍ DOMU'};
+ assert.deepEqual(repaymentCandidates([payment],{...transaction,person:'Partnerka'}),[]);
+ const [candidate]=repaymentCandidates([payment],transaction);
+ assert.equal(candidate.due,'2026-02-28');
+ assert.equal(candidate.changedAmount,true);
+ const records=linkRepayment([payment],transaction,payment.id,candidate.due,true);
+ assert.deepEqual(records[0].links,[{expense:transaction.id,due:'2026-02-28'}]);
+ assert.equal(records[0].changes[0].cents,10000);
+ assert.throws(()=>linkRepayment(records,transaction,payment.id,candidate.due,true),/už je přiřazený/);
+ assert.deepEqual(records[0].changes.at(-1),{...payment.changes[0],from:'2026-03-31',cents:12000});
+ assert.equal(payment.links.length,0);
+});

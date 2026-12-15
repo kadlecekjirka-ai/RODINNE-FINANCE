@@ -16,7 +16,7 @@ Produkční web používá verzi 1.8.5. Plánování již obsahuje jednoduché p
 - Produkce 1.8.5. Verze 2.0 až 2.3 nejsou nasazené.
 - První rozpracovaná část 2.0 obsahuje výpočty a samostatnou místní evidenci pravidelných plateb v Plánování.
 - Synchronizace pravidelných plateb je implementovaná a otestovaná na API. Záznam má vlastní klíč oddělený od původních plánů. Nezávislé změny se sloučí podle ID, souběžné rozdílné úpravy stejného záznamu se zastaví a obě verze zůstanou dostupné v původním úložišti.
-- Před uvolněním 2.0 zbývají návrhy z bankovní historie, párování při importu a úplné zapojení měsíčních nákladů do všech výstupů.
+- Před uvolněním 2.0 zbývají návrhy nových pravidelných plateb z bankovní historie a úplné zapojení měsíčních nákladů do všech výstupů.
 - 2.1 až 2.3 následují po ověření 2.0.
 
 ### Ověření první části 2.0
@@ -24,3 +24,5 @@ Produkční web používá verzi 1.8.5. Plánování již obsahuje jednoduché p
 - Automatické testy ověřují roční, čtvrtletní, víceleté a týdenní sazby, změnu ceny během měsíce, pozastavení a kalendářní splatnosti na konci měsíce.
 - Test v Chromium ověřuje vytvoření roční platby 6 000 Kč, rezervu 500 Kč, zachování platby po opětovném odemknutí trezoru a absenci nových výdajů i starších plánů.
 - Prošla obnova šifrované zálohy s výdajem a novou pravidelnou platbou v druhém profilu Chromium. Test API ověřil přenos mezi dvěma účty ve stejné domácnosti, oddělení jiné domácnosti, ochranu před zastaralým zápisem a zákaz duplicitních vazeb. Test slučování ověřil opakování přerušeného přenosu a souběžné offline změny. Před uvolněním zbývá ověřit synchronizaci nových dat na dvou zařízeních a ovládání na fyzickém Androidu a iPhonu.
+
+- Náhled bankovního importu nabízí přiřazení k evidované pravidelné platbě. Test v Chromium potvrdil ruční schválení vazby a volitelnou změnu částky od následující splátky.

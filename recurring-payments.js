@@ -118,10 +118,12 @@ export function validRecurringSnapshot(records){
       Object.keys(terms.interval).some(key=>!['unit','count'].includes(key)))return false;
    previous=terms.from;
   }
+  const paidDates=new Set();
   for(const link of record.links){
-   if(!link||!uuid.test(link.expense)||expenses.has(link.expense)||!validDate(link.due)||
+   if(!link||!uuid.test(link.expense)||expenses.has(link.expense)||paidDates.has(link.due)||!validDate(link.due)||
       Object.keys(link).some(key=>!['expense','due'].includes(key)))return false;
    expenses.add(link.expense);
+   paidDates.add(link.due);
   }
  }
  return true;
@@ -141,5 +143,55 @@ export function mergeRecurringPayments(base,local,remote){
  }
  const records=[...merged.values()];
  if(!validRecurringSnapshot(records))throw Error('Zkontroluj pravidelné platby a duplicitní vazby na výdaje.');
+ return records;
+}
+
+export function repaymentCandidates(payments,transaction){
+ if(!validDate(transaction.date)||!Number.isFinite(transaction.amount)||transaction.amount<=0)return [];
+ const date=asDate(transaction.date);
+ const start=iso(new Date(+date-15*dayMs));
+ const end=iso(new Date(+date+16*dayMs));
+ const normalize=value=>String(value??'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
+  .replace(/[^a-z0-9]+/g,' ').trim();
+ const note=normalize(transaction.note);
+ const matches=[];
+ for(const payment of payments){
+  if(payment.person&&normalize(payment.person)!==normalize(transaction.person))continue;
+  const occupied=new Set((payment.links||[]).map(link=>link.due));
+  const nearest=calendarPayments([payment],start,end,transaction.date)
+   .filter(row=>!occupied.has(row.due))
+   .sort((a,b)=>Math.abs(asDate(a.due)-date)-Math.abs(asDate(b.due)-date))[0];
+  if(!nearest)continue;
+  const name=normalize(payment.name);
+  const similar=name.length>=4&&(' '+note+' ').includes(' '+name+' ');
+  const sameCategory=transaction.cat!=='K upřesnění'&&transaction.cat===payment.cat&&
+   (!payment.subcategory||transaction.subcategory===payment.subcategory);
+  const cents=Math.round(transaction.amount*100);
+  if(!similar&&!(sameCategory&&Math.abs(nearest.cents-cents)<=nearest.cents*.10))continue;
+  matches.push({...nearest,changedAmount:cents!==nearest.cents});
+ }
+ return matches;
+}
+
+export function linkRepayment(payments,transaction,paymentId,due,updateAmount){
+ if(payments.some(payment=>payment.links.some(link=>link.expense===transaction.id)))
+  throw Error('Tento výdaj už je přiřazený k pravidelné platbě.');
+ const match=repaymentCandidates(payments,transaction)
+  .find(row=>row.payment.id===paymentId&&row.due===due);
+ if(!match)throw Error('Zvolená splátka už není dostupná. Zkontroluj přiřazení v náhledu výpisu.');
+ const payment=match.payment;
+ let changes=payment.changes;
+ if(updateAmount&&match.changedAmount){
+  const terms=termsOn(payment,due);
+  const end=occurrence(due,terms.interval,2);
+  const next=calendarPayments([payment],due,end,due).find(row=>row.due>due)?.due;
+  if(!next)throw Error('Další splatnost není dostupná. Ulož import bez změny budoucí částky.');
+  // A separately scheduled change takes precedence over an import suggestion.
+  if(changes.some(change=>change.from>due))throw Error('Platba už má naplánovanou změnu částky. Ulož import bez změny budoucí částky.');
+  changes=[...changes,{...terms,from:next,cents:Math.round(transaction.amount*100)}];
+ }
+ const updated={...payment,changes,links:[...payment.links,{expense:transaction.id,due}]};
+ const records=payments.map(record=>record===payment?updated:record);
+ if(!validRecurringSnapshot(records))throw Error('Přiřazení nelze uložit. Zkontroluj údaje pravidelné platby.');
  return records;
 }

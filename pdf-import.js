@@ -67,10 +67,30 @@ function pdfVehicleChanged(select,index){
  row.type=defaultType(row.cat,row.subcategory);
  $('pdfType'+index).value=row.type;
 }
+function refreshPdfRepayments(){
+ const person=$('pdfPerson')?.value;
+ for(const [index,row] of pdfRows.entries()){
+  const container=$('pdfRepayment'+index);
+  if(!container)continue;
+  const selected=container.querySelector('select')?.value||'';
+  const update=container.querySelector('input')?.checked;
+  const candidates=row.include?window.rfRecurring.repaymentCandidates(db.recurringV2||[],{...row,person}):[];
+  if(!candidates.length){container.replaceChildren();continue;}
+  container.innerHTML='<label>Pravidelná platba<select onchange="const option=this.parentElement.nextElementSibling?.querySelector(\'input\');if(option)option.checked=false;refreshPdfRepayments()">'+
+   '<option value="">Bez přiřazení</option>'+candidates.map(match=>{
+    const value=match.payment.id+'|'+match.due;
+    return '<option value="'+esc(value)+'" '+(value===selected?'selected':'')+'>'+
+     esc(match.payment.name+' · '+match.due+' · '+money(match.cents/100))+'</option>';
+   }).join('')+'</select></label>';
+  const match=candidates.find(item=>item.payment.id+'|'+item.due===selected);
+  if(match?.changedAmount)container.insertAdjacentHTML('beforeend',
+   '<label><input type="checkbox" style="width:auto" '+(update?'checked':'')+'> Použít novou částku od příští splátky</label>');
+ }
+}
 function showPDF(reports,bank){let el=document.getElementById('pdfPreview');const people=[...new Set([bankImportUser(pdfIdentity),...pdfIdentity.members.map(member=>member.name),'Manžel','Manželka','Společné'].filter(Boolean))];
  el.innerHTML='<h3>Kontrola importu</h3>'+
- '<label>Uživatel výdajů<select id="pdfPerson">'+opts(people,bankImportUser(pdfIdentity))+'</select></label>'+
- '<label>Označení účtu<input id="pdfAccount" maxlength="70" value="'+esc(bankAccountDefault(pdfIdentity)||bank)+'" placeholder="Např. RB – osobní"></label>'+reports.map((report,index)=>'<div><p>'+esc(report)+'</p><label>Období výpisu <input type="month" required data-statement-month value="'+esc(pdfStatements[index])+'" '+(pdfStatements[index]?'readonly':'')+'></label></div>').join('')+'<p>Dokončení importu se zaznamená přihlášenému uživateli. Výběr uživatele výdajů mění jejich přiřazení.</p>'+'<p>Nové transakce: '+pdfRows.length+'</p>'+pdfRows.map((x,i)=>'<div style="border-bottom:1px solid #aaa;padding:8px"><label><input style="width:auto" type=checkbox checked onchange="pdfRows['+i+'].include=this.checked"> '+esc(x.date+' '+x.note)+' · '+money(x.originalAmount)+'</label>'+(x.transferSuggestion?'<p style="color:#A37B27;font-weight:bold">Možný interní převod: '+esc(x.transferSuggestion)+'</p><button type=button onclick="markInternal('+i+')">Potvrdit celý převod</button>':'')+'<p>Skutečný výdaj (0 = převod)</p><input id="pdfAmount'+i+'" type=number min=0 max="'+x.originalAmount+'" step=.01 value="'+x.amount+'" onchange="pdfRows['+i+'].amount=Number(this.value)"><label><input type=checkbox style="width:auto" onchange="pdfRows['+i+'].remember=this.checked"> Zapamatovat částku pro tento typ platby</label><select aria-label="Kategorie transakce" onchange="pdfCategoryChanged(this,'+i+')">'+opts([...new Set([...db.categories,...pdfRows.map(r=>r.cat)])],x.cat)+'</select>'+vehicleEditor(x,'pdfVehicleChanged(this,'+i+')','pdf-'+i+'-')+'<select aria-label="Typ transakce" id="pdfType'+i+'" onchange="pdfRows['+i+'].type=this.value">'+opts(types,x.type)+'</select></div>').join('')+'<button id="commitPDFButton" onclick="commitPDF()">Uložit vybrané</button> <button type="button" onclick="cancelBankPreview()">Zrušit import</button>'}
+ '<label>Uživatel výdajů<select id="pdfPerson" onchange="refreshPdfRepayments()">'+opts(people,bankImportUser(pdfIdentity))+'</select></label>'+
+ '<label>Označení účtu<input id="pdfAccount" maxlength="70" value="'+esc(bankAccountDefault(pdfIdentity)||bank)+'" placeholder="Např. RB – osobní"></label>'+reports.map((report,index)=>'<div><p>'+esc(report)+'</p><label>Období výpisu <input type="month" required data-statement-month value="'+esc(pdfStatements[index])+'" '+(pdfStatements[index]?'readonly':'')+'></label></div>').join('')+'<p>Dokončení importu se zaznamená přihlášenému uživateli. Výběr uživatele výdajů mění jejich přiřazení.</p>'+'<p>Nové transakce: '+pdfRows.length+'</p>'+pdfRows.map((x,i)=>'<div style="border-bottom:1px solid #aaa;padding:8px"><label><input style="width:auto" type=checkbox checked onchange="pdfRows['+i+'].include=this.checked;refreshPdfRepayments()"> '+esc(x.date+' '+x.note)+' · '+money(x.originalAmount)+'</label>'+(x.transferSuggestion?'<p style="color:#A37B27;font-weight:bold">Možný interní převod: '+esc(x.transferSuggestion)+'</p><button type=button onclick="markInternal('+i+')">Potvrdit celý převod</button>':'')+'<p>Skutečný výdaj (0 = převod)</p><input id="pdfAmount'+i+'" type=number min=0 max="'+x.originalAmount+'" step=.01 value="'+x.amount+'" onchange="pdfRows['+i+'].amount=Number(this.value);refreshPdfRepayments()"><label><input type=checkbox style="width:auto" onchange="pdfRows['+i+'].remember=this.checked"> Zapamatovat částku pro tento typ platby</label><select aria-label="Kategorie transakce" onchange="pdfCategoryChanged(this,'+i+');refreshPdfRepayments()">'+opts([...new Set([...db.categories,...pdfRows.map(r=>r.cat)])],x.cat)+'</select>'+vehicleEditor(x,'pdfVehicleChanged(this,'+i+');refreshPdfRepayments()','pdf-'+i+'-')+'<select aria-label="Typ transakce" id="pdfType'+i+'" onchange="pdfRows['+i+'].type=this.value">'+opts(types,x.type)+'</select><div id="pdfRepayment'+i+'"></div></div>').join('')+'<button id="commitPDFButton" onclick="commitPDF()">Uložit vybrané</button> <button type="button" onclick="cancelBankPreview()">Zrušit import</button>';refreshPdfRepayments()}
 function cancelBankPreview(){
  if(pdfReading||pdfSaving)return;
  pdfRows=[];pdfStatements=[];pdfIdentity=null;
@@ -89,14 +109,26 @@ async function commitPDF(){
  catch(error){alert(error.message);return;}
  const person=$('pdfPerson').value;
  const validRows=pdfRows;
+ const repayments=pdfRows.map((_row,index)=>{
+  const container=$('pdfRepayment'+index);
+  return {value:container?.querySelector('select')?.value,update:container?.querySelector('input')?.checked};
+ });
  const token=window.rfAuthToken();
  pdfSaving=true;button.disabled=true;
  try{
  const identity=await statementIdentity();
  if(window.rfAuthToken()!==token||!window.rfVaultStore.isUnlocked()||!button.isConnected)return;
  if(!pdfIdentity||bankDefaultKey(identity)!==bankDefaultKey(pdfIdentity))throw Error('Přihlášený uživatel se změnil. Otevři výpis znovu.');
+ let linked=db.recurringV2;
+ for(const [index,row] of validRows.entries()){
+  const {value,update}=repayments[index];
+  if(!value||!row.include||!row.amount)continue;
+  const [id,due]=value.split('|');
+  linked=window.rfRecurring.linkRepayment(linked||[],{...row,person},id,due,update);
+ }
  const previous=db;
  db=structuredClone(db);
+ if(linked)db.recurringV2=structuredClone(linked);
  if(db.statementMonths?.household!==identity.household||db.statementMonths?.user!==identity.user)db.statementMonths=identity;
  const pending=db.pendingStatementMonths??=[];
  for(const month of new Set(months)){
@@ -107,13 +139,13 @@ async function commitPDF(){
  pdfRows=[];pdfStatements=[];
  try{if(window.rfAuthToken()!==token)return;for(let i=0;i<rules.length;i+=100){const r=await fetch(window.rfApiOrigin+ '/sync/import-rules',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(rules.slice(i,i+100))});if(!r.ok)throw Error('Server '+r.status)}}catch(e){alert('Výdaje uloženy, sdílení pravidel selhalo: '+e.message)}
  }catch(e){pdfRows=validRows;alert(e.message)}
- finally{pdfSaving=false;button.disabled=false;void syncStatementMonths()}
+ finally{pdfSaving=false;button.disabled=false;void syncStatementMonths();void syncRecurringPayments()}
 }
 
 function parseGeorge(lines){let rows=[],cur=null;let account=lines.join('\n').match(/Číslo účtu\s*\/\s*kód banky\s*:\s*([\d-]+\s*\/\s*\d{4})/)?.[1];if(!account)throw Error('George: nepodařilo se přečíst číslo účtu.');let counts={};for(let line of lines){line=line.trim();let m=line.match(/(?:^|\s)(\d{2})\s*\.\s*(\d{2})\s*\.\s*(\d{4})\s+(.+?)()\s+([+\-−]\s*[\d ]+\s*\.\s*\d{2})(?:\s|$)/);if(m){cur={date:m[3]+'-'+m[2]+'-'+m[1],amount:-Number(m[6].replace(/\s/g,'').replace('−','-')),head:m[4]+m[5],parts:[]};rows.push(cur);continue}if(!cur)continue;if(/^(?:Výpis|Plus účet|Číslo účtu|Zaúčtováno|Provedeno|Částka obratu|Popis$|Pokračování|Česká spořitelna|zapsaná|SBV|M\||Konečný|SLUŽBY|Cena za vedení|\d{2}\.\d{2}\.\d{4}$|[0-9 ]+$)/.test(line))continue;if(/^[A-Z]{3}\s+[\d.]+\s+d\./.test(line))continue;if(/^[Xx*]+\d+\s+d\.tran\./.test(line)){cur.parts.push(line.replace(/^[Xx*]+\d+\s+d\.tran\.\d{2}\.\d{2}\.\d{4}\s*/,''));continue}if(line.length<180)cur.parts.push(line)}
 return rows.filter(x=>x.amount>0).map(x=>{let note=x.parts.join(' ').trim()||x.head;let counter=x.head.match(/[\d-]+\/\d{4}/)?.[0]||'';let key=counter||note.toLowerCase();let base=JSON.stringify([account,x.date,x.amount,x.head]);let seq=counts[base]=(counts[base]||0)+1;let bankCode='CS:'+base+':'+seq;let cat=db.pdfRules?.[key]||db.categoryAliases?.[pdfCat(note)]||pdfCat(note);return {id:uid(),bankCode,account,counter,date:x.date,amount:x.amount,type:/Trvalý příkaz|Inkaso/.test(x.head)?'Měsíční':'Nárazový',note,person:'',key,cat,include:true}})}
 
-function markInternal(i){pdfRows[i].amount=0;document.getElementById('pdfAmount'+i).value=0}
+function markInternal(i){pdfRows[i].amount=0;document.getElementById('pdfAmount'+i).value=0;refreshPdfRepayments()}
 
 async function rfImportSeen(){
 const token=window.rfAuthToken();if(!window.rfApiOrigin||!token)throw Error('Pro bankovní import se přihlas k domácnosti.');

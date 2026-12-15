@@ -795,6 +795,11 @@ test('opens the bank file picker directly and uses editable per-user defaults be
  await openVault(page);
  await page.waitForFunction(()=>typeof window.rfLock==='function');
  await page.evaluate(()=>{
+  db.recurringV2=[{
+   id:crypto.randomUUID(),name:'Shell',due:'2026-12-01',cat:'Automobily',person:'Partnerka',
+   changes:[{from:'2026-12-01',cents:10000,frequency:'monthly',interval:{unit:'month',count:1},status:'active'}],
+   links:[],
+  }];
   window.rfImportSeen=async()=>{};
   window.rfLoadRules=async()=>{};
   window.statementIdentity=async()=>({household:'home',user:'one',members:[{id:'one',name:'Jiří'},{id:'two',name:'Partnerka'}],months:{}});
@@ -816,7 +821,12 @@ test('opens the bank file picker directly and uses editable per-user defaults be
  await expect(page.getByLabel('Období výpisu')).toHaveValue('2026-11');
  await expect(page.locator('#pdfPerson')).toHaveValue('Jiří');
  await expect(page.locator('#pdfAccount')).toHaveValue('RB – osobní');
+ await expect(page.getByRole('combobox',{name:'Pravidelná platba',exact:true})).toHaveCount(0);
  await page.locator('#pdfPerson').selectOption('Partnerka');
+ const repayment=page.getByRole('combobox',{name:'Pravidelná platba',exact:true});
+ await expect(repayment).toHaveValue('');
+ await repayment.selectOption({index:1});
+ await page.getByLabel('Použít novou částku od příští splátky').check();
  await page.locator('#pdfAccount').fill('123456789/0100');
  page.once('dialog',async dialog=>{
   expect(dialog.message()).toMatch(/bez čísla účtu/);await dialog.accept();
@@ -829,6 +839,8 @@ test('opens the bank file picker directly and uses editable per-user defaults be
   person:'Partnerka',accountLabel:'Společný účet',amount:89.9,
  });
  const saved=await page.evaluate(()=>window.rfVaultState.read('rf1'));
+ expect(saved.recurringV2[0].links).toEqual([{expense:saved.expenses[0].id,due:'2026-12-01'}]);
+ expect(saved.recurringV2[0].changes.at(-1)).toMatchObject({from:'2027-01-01',cents:8990});
  expect(saved.pendingStatementMonths).toEqual([{month:'2026-11',user:'one',household:'home'}]);
  expect(Object.values(saved.bankImportDefaults)).toEqual(['RB – osobní']);
 });
