@@ -57,6 +57,7 @@ async function saveRecurring(event){
  try{await window.rfVaultState.write('rf1',db);}
  catch(error){if(db.recurringV2===next)db.recurringV2=previous;return alert('Platbu se nepodařilo uložit: '+error.message);}
  recurringEdit=null;recurringSource=null;render();
+ void syncRecurringPayments();
 }
 function recurringNextMonth(month,step){
  return window.rfRecurring.occurrence(month+'-01',{unit:'month',count:1},step).slice(0,7);
@@ -89,7 +90,7 @@ function recurringPlanning(){
  const rangeEnd=recurringNextMonth(month,recurringRange==='year'?12:1)+'-01';
  const calendar=engine.calendarPayments(payments,month+'-01',rangeEnd,now,db.expenses)
   .filter(row=>!recurringCategory||row.payment.cat===recurringCategory);
- return recurringSection('payments','Pravidelné platby',paymentList+recurringEditor(edited))+
+ return recurringSection('payments','Pravidelné platby','<p id="recurringSyncStatus" role="status">'+esc(recurringSyncMessage)+'</p>'+paymentList+recurringEditor(edited))+
   recurringSection('reserve','Finanční rezervy',
    '<p>Doporučená měsíční rezerva '+money(monthly.reduce((total,row)=>total+row.cents,0)/100)+'</p>'+
    [...byCategory].map(([cat,cents])=>line(esc(cat),money(cents/100))).join('')+
@@ -102,3 +103,68 @@ function recurringPlanning(){
    '<label>Kategorie<select onchange="recurringCategory=this.value;render()">'+choiceOptions([['','Všechny kategorie'],...db.categories.map(name=>[name,name])],recurringCategory)+'</select></label>'+
    (calendar.length?calendar.map(row=>line(esc(row.due+' · '+row.payment.name+' · '+row.status),money(row.cents/100))).join(''):'<p>V tomto období nejsou splatnosti.</p>'));
 }
+
+let recurringSyncBusy=false;
+let recurringSyncMessage='Pravidelné platby jsou uložené v tomto telefonu.';
+function showRecurringSync(message){
+ recurringSyncMessage=message;
+ const status=document.getElementById('recurringSyncStatus');
+ if(status)status.textContent=message;
+}
+
+async function syncRecurringPayments(){
+ const token=window.rfAuthToken?.();
+ if(recurringSyncBusy||!token||!window.rfApiOrigin||!navigator.onLine||
+    !window.rfVaultStore.isUnlocked()||window.rfInitializingSync||window.rfWorkBusy?.())return;
+ recurringSyncBusy=true;
+ const state=window.rfVaultState;
+ const sameSession=()=>window.rfAuthToken()===token&&window.rfVaultStore.isUnlocked();
+ async function request(body){
+  if(!sameSession())throw Error('Přihlášení se změnilo.');
+  const url=window.rfApiOrigin+'/sync/recurring-payments';
+  const response=await fetch(url,{
+   method:body?'POST':'GET',cache:'no-store',signal:AbortSignal.timeout(20000),
+   headers:{Authorization:'Bearer '+token,...(body?{'Content-Type':'application/json'}:{})},
+   body:body?JSON.stringify(body):undefined,
+  });
+  if(response.status===409)throw Error('Cloud se mezitím změnil. Synchronizace se zopakuje.');
+  if(response.status===404)throw Error('Sdílení pravidelných plateb vyžaduje novější verzi serveru.');
+  if(!response.ok)throw Error('Synchronizace plateb se nezdařila (HTTP '+response.status+').');
+  if(!sameSession())throw Error('Přihlášení se změnilo.');
+  return response.json();
+ }
+ try{
+  const sharing=await state.read('rf-sync-v1');
+  if(!sharing||!sameSession())return;
+  const remote=await request();
+  const baseline=db.recurringV2Sync;
+  if(remote.household!==sharing.household||(baseline&&baseline.household!==remote.household))
+   throw Error('Pravidelné platby patří jiné domácnosti.');
+  if(baseline?.version>remote.version)throw Error('Cloud má starší data. Místní platby zůstaly zachovány.');
+  if(window.rfWorkBusy?.())return;
+  const local=db.recurringV2;
+  const records=window.rfRecurring.mergeRecurringPayments(baseline?.records||[],local||[],remote.records);
+  const same=(left,right)=>JSON.stringify(left)===JSON.stringify(right);
+  const {version}=same(records,remote.records)?remote:await request({household:remote.household,version:remote.version,records});
+  if(!sameSession()||local!==db.recurringV2||baseline!==db.recurringV2Sync)return;
+  if(!same(local||[],records)||baseline?.version!==version){
+   const next={household:remote.household,version,records};
+   db.recurringV2=records;
+   db.recurringV2Sync=next;
+   try{await state.write('rf1',db);}
+   catch(error){
+    if(db.recurringV2===records)db.recurringV2=local;
+    if(db.recurringV2Sync===next)db.recurringV2Sync=baseline;
+    throw error;
+   }
+   if(page==='Plánování')window.rfSyncRender?.();
+  }
+  showRecurringSync('Pravidelné platby jsou synchronizované.');
+ }catch(error){showRecurringSync(error.message);}
+ finally{recurringSyncBusy=false;}
+}
+window.addEventListener('online',syncRecurringPayments);
+addEventListener('click',event=>{
+ if(event.target.closest?.('#nav button')&&page==='Plánování')void syncRecurringPayments();
+});
+setInterval(syncRecurringPayments,30000);

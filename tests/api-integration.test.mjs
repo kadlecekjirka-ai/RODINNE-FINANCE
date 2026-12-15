@@ -290,3 +290,35 @@ test('a nickname-only administrator can use a recovery code once',async()=>{
  assert.equal((await request('/me',{token})).status,401);
  assert.ok(await login({...admin,password:body.newPassword}));
 });
+
+test('shares recurring payments within a household and rejects stale versions and duplicate links',async()=>{
+ const {env,request,payload,login}=fixture();
+ assert.equal((await request('/setup',{body:{...payload,setup:env.SETUP_SECRET}})).status,201);
+ const first=await login(payload);
+ const account=await env.DB.prepare(
+  'SELECT users.id,password_hash,password_salt,household_id FROM users JOIN members ON members.user_id=users.id WHERE email=?'
+ ).bind(payload.email).first();
+ for(const [id,household] of [['partner',account.household_id],['outsider','other']]){
+  await env.DB.prepare('INSERT INTO users(id,email,name,password_hash,password_salt) VALUES(?,?,?,?,?)')
+   .bind(id,id+'@example.com',id,account.password_hash,account.password_salt).run();
+  await env.DB.prepare('INSERT INTO members(household_id,user_id,role) VALUES(?,?,?)').bind(household,id,'member').run();
+ }
+ const partner=await login({...payload,email:'partner@example.com'});
+ const outsider=await login({...payload,email:'outsider@example.com'});
+ const path='/sync/recurring-payments';
+ const payment={
+  id:crypto.randomUUID(),name:'Pojištění',due:'2026-12-01',person:'',cat:'Bydlení',
+  changes:[{from:'2026-12-01',cents:600000,interval:{unit:'month',count:12},frequency:'annual',status:'active'}],
+  links:[{expense:crypto.randomUUID(),due:'2026-12-01'}],
+ };
+ const household=account.household_id;
+ assert.equal((await request(path)).status,401);
+ const initial={version:0,household,records:[payment]};
+ assert.equal((await request(path,{token:first,body:initial})).status,200);
+ assert.deepEqual(await (await request(path,{token:partner})).json(),{household,version:1,records:[payment]});
+ assert.equal((await request(path,{token:partner,body:initial})).status,409);
+ assert.equal((await request(path,{token:partner,body:{...initial,version:1,records:[payment,{...payment,id:crypto.randomUUID()}]}})).status,400);
+ assert.deepEqual((await (await request(path,{token:outsider})).json()).records,[]);
+ assert.equal((await request(path,{token:outsider,body:initial})).status,403);
+ assert.equal((await (await request('/sync/settings',{token:first})).json()).plans,null);
+});

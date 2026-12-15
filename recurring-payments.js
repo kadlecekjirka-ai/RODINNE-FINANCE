@@ -92,3 +92,54 @@ export function nextUnpaidDue(payment,today,expenses=[]){
   if(next)return next;
  }
 }
+
+const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const within=(value,length)=>typeof value==='string'&&value.length<=length;
+
+export function validRecurringSnapshot(records){
+ if(!Array.isArray(records)||records.length>500)return false;
+ const ids=new Set(),expenses=new Set();
+ for(const record of records){
+  if(!record||!uuid.test(record.id)||ids.has(record.id)||!validDate(record.due)||
+     !within(record.name,120)||!record.name.trim()||!within(record.person,100)||
+     !within(record.cat,200)||!within(record.subcategory??'',200)||!within(record.vehicle??'',200)||
+     Object.keys(record).some(key=>!['id','name','due','person','cat','subcategory','vehicle','changes','links'].includes(key))||
+     !Array.isArray(record.changes)||!record.changes.length||record.changes.length>500||
+     !Array.isArray(record.links)||record.links.length>2000)return false;
+  ids.add(record.id);
+  let previous='';
+  for(const terms of record.changes){
+   if(!terms||!validDate(terms.from)||terms.from<=previous||
+      !Number.isSafeInteger(terms.cents)||terms.cents<1||terms.cents>1e10||
+      !Object.hasOwn(paymentStatuses,terms.status)||!Object.hasOwn(frequencies,terms.frequency)||
+      !['day','week','month','year'].includes(terms.interval?.unit)||
+      !Number.isInteger(terms.interval.count)||terms.interval.count<1||terms.interval.count>120||
+      Object.keys(terms).some(key=>!['from','cents','status','frequency','interval'].includes(key))||
+      Object.keys(terms.interval).some(key=>!['unit','count'].includes(key)))return false;
+   previous=terms.from;
+  }
+  for(const link of record.links){
+   if(!link||!uuid.test(link.expense)||expenses.has(link.expense)||!validDate(link.due)||
+      Object.keys(link).some(key=>!['expense','due'].includes(key)))return false;
+   expenses.add(link.expense);
+  }
+ }
+ return true;
+}
+
+export function mergeRecurringPayments(base,local,remote){
+ const eq=(left,right)=>JSON.stringify(left)===JSON.stringify(right);
+ const indexed=records=>new Map(records.map(record=>[record.id,record]));
+ const baseline=indexed(base),current=indexed(local),cloud=indexed(remote);
+ const merged=new Map(cloud);
+ for(const [id,record] of current){
+  if(eq(record,baseline.get(id))||eq(record,cloud.get(id)))continue;
+  if(cloud.has(id)&&!eq(cloud.get(id),baseline.get(id)))
+   throw Error('Stejná pravidelná platba byla upravena na obou zařízeních. Obě úpravy jsou zachovány.');
+  if(baseline.has(id)&&!cloud.has(id))throw Error('V cloudu chybí dříve synchronizovaná platba.');
+  merged.set(id,record);
+ }
+ const records=[...merged.values()];
+ if(!validRecurringSnapshot(records))throw Error('Zkontroluj pravidelné platby a duplicitní vazby na výdaje.');
+ return records;
+}

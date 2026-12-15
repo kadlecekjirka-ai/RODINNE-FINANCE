@@ -31,3 +31,17 @@ test('clamps short months without shifting the original day and tracks confirmed
   ['2026-03-31','Blížící se splatnost'],['2026-04-30','Čeká na úhradu'],
  ]);
 });
+
+test('merges different offline payments and preserves conflicting versions',async()=>{
+ const {mergeRecurringPayments}=await import('../recurring-payments.js');
+ const record=name=>({
+  id:crypto.randomUUID(),name,due:'2026-01-01',cat:'Bydlení',person:'',
+  changes:[{from:'2026-01-01',frequency:'annual',interval:{unit:'month',count:12},cents:600000,status:'active'}],
+  links:[],
+ });
+ const first=record('Pojištění'),second=record('Revize');
+ assert.deepEqual(mergeRecurringPayments([],[first],[second]),[second,first]);
+ assert.deepEqual(mergeRecurringPayments([],[first],[first]),[first]);
+ assert.deepEqual(mergeRecurringPayments([first],[first],[{...first,name:'Pojištění domu'}]),[{...first,name:'Pojištění domu'}]);
+ assert.throws(()=>mergeRecurringPayments([first],[{...first,name:'Pojištění A'}],[{...first,name:'Pojištění B'}]),/zachovány/);
+});
