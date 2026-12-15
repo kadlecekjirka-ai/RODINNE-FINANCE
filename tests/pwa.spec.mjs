@@ -911,3 +911,39 @@ test('shows bank-derived suggestions for review and links history only after app
  expect(await page.evaluate(()=>db.expenses.length)).toBe(3);
  await expect(page.getByText('Návrhy pravidelných plateb (0)',{exact:true})).toBeVisible();
 });
+
+test('shares ignored recurring suggestions with a second household profile',async({browser,page})=>{
+ let remote={household:'home',version:0,records:[],decisions:{}};
+ const second=await browser.newContext();
+ try{
+  const partner=await second.newPage();
+  for(const client of [page,partner]){
+   await client.route('**/api-config.js',route=>route.fulfill({contentType:'text/javascript',body:'window.rfApiOrigin=location.origin;'}));
+   await client.goto('/');
+   await openVault(client);
+   await client.waitForFunction(()=>typeof window.rfLock==='function');
+   await client.route('**/sync/recurring-payments',async route=>{
+    const body=route.request().postDataJSON();
+    if(body)remote={...remote,...body,version:remote.version+1};
+    await route.fulfill({json:remote});
+   });
+   await client.evaluate(async()=>{
+    window.rfAuthToken=()=> 'integration';
+    await window.rfVaultState.write('rf-sync-v1',{household:'home',base:{}});
+    db.expenses=['2026-01-15','2026-02-15','2026-03-15'].map((date,index)=>({
+     id:crypto.randomUUID(),date,amount:300,note:'Internet domu',person:'Jiří',
+     cat:'Internet',bankCode:String(index).repeat(64),
+    }));
+   });
+  }
+  await page.getByRole('button',{name:'Plánování',exact:true}).click();
+  await expect(page.locator('#recurringSyncStatus')).toHaveText('Pravidelné platby jsou synchronizované.');
+  await page.getByText('Návrhy pravidelných plateb (1)',{exact:true}).click();
+  await page.getByText(/Internet domu · 300/).click();
+  await page.getByRole('button',{name:'Trvale ignorovat'}).click();
+  await expect.poll(()=>Object.values(remote.decisions)[0]?.ignored).toBe(true);
+  await partner.getByRole('button',{name:'Plánování',exact:true}).click();
+  await expect(partner.getByText('Návrhy pravidelných plateb (0)',{exact:true})).toBeVisible();
+  expect(await partner.evaluate(()=>db.expenses.length)).toBe(3);
+ }finally{await second.close();}
+});

@@ -16,7 +16,7 @@ Produkční web používá verzi 1.8.5. Plánování již obsahuje jednoduché p
 - Produkce 1.8.5. Verze 2.0 až 2.3 nejsou nasazené.
 - První rozpracovaná část 2.0 obsahuje výpočty a samostatnou místní evidenci pravidelných plateb v Plánování.
 - Synchronizace pravidelných plateb je implementovaná a otestovaná na API. Záznam má vlastní klíč oddělený od původních plánů. Nezávislé změny se sloučí podle ID, souběžné rozdílné úpravy stejného záznamu se zastaví a obě verze zůstanou dostupné v původním úložišti.
-- Před uvolněním 2.0 zbývá ověřit synchronizaci na obou fyzických telefonech a přenášet také rozhodnutí o odmítnutých a ignorovaných návrzích.
+- Před uvolněním 2.0 zbývá ověřit synchronizaci na obou fyzických telefonech.
 - 2.1 až 2.3 následují po ověření 2.0.
 
 ### Ověření první části 2.0
@@ -29,4 +29,10 @@ Produkční web používá verzi 1.8.5. Plánování již obsahuje jednoduché p
 
 - Přehled přepíná mezi skutečnými výdaji a měsíčními náklady. Spárované úhrady nahrazuje výpočet v haléřích, s označením budoucích odhadů. Projekce se promítá do součtu, grafů, měsíčního vývoje a statistik vozidel. Historie výdajů zůstává zdrojem skutečných transakcí.
 
-- Plánování navrhuje platby ze série nejméně tří podobných bankovních transakcí. Test v Chromium ověřil, že se žádná platba nevytvoří před schválením, návrh lze upravit a schválením se propojí původní úhrady. Odmítnuté a trvale ignorované návrhy se zatím ukládají do trezoru daného zařízení.
+- Plánování navrhuje platby ze série nejméně tří podobných bankovních transakcí. Test v Chromium ověřil, že se žádná platba nevytvoří před schválením, návrh lze upravit a schválením se propojí původní úhrady. Odmítnuté a trvale ignorované návrhy se ukládají v trezoru a synchronizují mezi zařízeními. Trvalé ignorování má při souběhu přednost a dočasné odmítnutí platí do poslední posouzené úhrady.
+
+### Kontrola před produkčním vydáním 2.0
+
+- Test API ověřil načtení dříve uloženého formátu, přenos mezi dvěma účty a zachování trvalého ignorování při souběhu i při zápisu ze staršího klienta.
+- Test Chromium ověřil trvalé ignorování ve dvou samostatných profilech proti simulovanému serveru.
+- Na obou fyzických telefonech s testovacím sestavením ověřit založení a přenos jedné pravidelné platby, opětovné stažení bez duplicit, ignorování téhož návrhu a synchronizaci po návratu z offline režimu. Před nasazením zálohovat trezor a zaznamenat původní verzi Cloudflare Workera a sestavení aplikace pro návrat. Nasadit nejprve kompatibilní API a následně statickou aplikaci.

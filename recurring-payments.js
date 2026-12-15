@@ -285,3 +285,30 @@ export function suggestionHistory(rows,due,change){
  }
  return {links,changes};
 }
+
+export function validRecurringDecisions(value){
+ if(!value||typeof value!=='object'||Array.isArray(value))return false;
+ const entries=Object.entries(value);
+ return entries.length<=1000&&entries.every(([key,decision])=>{
+  if(key.length>1200||!decision||typeof decision.ignored!=='boolean'||!validDate(decision.through)||
+     Object.keys(decision).length!==2)return false;
+  try{
+   const parts=JSON.parse(key);
+   return Array.isArray(parts)&&parts.length===5&&parts.every(part=>typeof part==='string');
+  }catch{return false;}
+ });
+}
+
+export function mergeRecurringDecisions(local={},remote={}){
+ const entries=new Map();
+ for(const source of [local,remote]){
+  for(const [key,decision] of Object.entries(source)){
+   const previous=entries.get(key);
+   entries.set(key,{
+    ignored:decision.ignored||previous?.ignored||false,
+    through:previous?.through>decision.through?previous.through:decision.through,
+   });
+  }
+ }
+ return Object.fromEntries([...entries].sort(([a],[b])=>a<b?-1:a>b?1:0));
+}

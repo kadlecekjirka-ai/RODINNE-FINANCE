@@ -19,6 +19,7 @@ async function dismissRecurringProposal(index,ignored){
  catch(error){db.recurringV2Decisions=previous;return alert(error.message);}
  if(recurringProposal===suggestion.key)recurringProposal=null;
  render();
+ void syncRecurringPayments();
 }
 function recurringSuggestionsPanel(){
  const suggestions=currentRecurringSuggestions();
@@ -184,18 +185,24 @@ async function syncRecurringPayments(){
    throw Error('Pravidelné platby patří jiné domácnosti.');
   if(baseline?.version>remote.version)throw Error('Cloud má starší data. Místní platby zůstaly zachovány.');
   if(window.rfWorkBusy?.())return;
-  const local=db.recurringV2;
-  const records=window.rfRecurring.mergeRecurringPayments(baseline?.records||[],local||[],remote.records);
+  const local=db.recurringV2,localDecisions=db.recurringV2Decisions;
+  const engine=window.rfRecurring;
+  const records=engine.mergeRecurringPayments(baseline?.records||[],local||[],remote.records);
+  const remoteDecisions=remote.decisions||{};
+  const decisions=engine.mergeRecurringDecisions(localDecisions,remoteDecisions);
   const same=(left,right)=>JSON.stringify(left)===JSON.stringify(right);
-  const {version}=same(records,remote.records)?remote:await request({household:remote.household,version:remote.version,records});
-  if(!sameSession()||local!==db.recurringV2||baseline!==db.recurringV2Sync)return;
-  if(!same(local||[],records)||baseline?.version!==version){
+  const {version}=same(records,remote.records)&&same(decisions,remoteDecisions)?remote:
+   await request({household:remote.household,version:remote.version,records,decisions});
+  if(!sameSession()||local!==db.recurringV2||localDecisions!==db.recurringV2Decisions||baseline!==db.recurringV2Sync)return;
+  if(!same(local||[],records)||!same(localDecisions||{},decisions)||baseline?.version!==version){
    const next={household:remote.household,version,records};
    db.recurringV2=records;
+   db.recurringV2Decisions=decisions;
    db.recurringV2Sync=next;
    try{await state.write('rf1',db);}
    catch(error){
     if(db.recurringV2===records)db.recurringV2=local;
+    if(db.recurringV2Decisions===decisions)db.recurringV2Decisions=localDecisions;
     if(db.recurringV2Sync===next)db.recurringV2Sync=baseline;
     throw error;
    }
@@ -207,6 +214,7 @@ async function syncRecurringPayments(){
 }
 window.addEventListener('online',syncRecurringPayments);
 addEventListener('click',event=>{
- if(event.target.closest?.('#nav button')&&page==='Plánování')void syncRecurringPayments();
-});
+ if(event.target.closest?.('#nav button')?.textContent==='Plánování')
+  queueMicrotask(syncRecurringPayments);
+},true);
 setInterval(syncRecurringPayments,30000);

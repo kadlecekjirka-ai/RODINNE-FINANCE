@@ -1,4 +1,4 @@
-import {validRecurringSnapshot} from './recurring-payments.js';
+import {validRecurringSnapshot,validRecurringDecisions,mergeRecurringDecisions} from './recurring-payments.js';
 import {isStatementMonth} from './statement-months.js';
 import {automobileCategory,vehicleFields,validVehicleFields} from './vehicle-expenses.js';
 import {generateRegistrationOptions,verifyRegistrationResponse,generateAuthenticationOptions,verifyAuthenticationResponse} from './api-build/node_modules/@simplewebauthn/server/esm/index.js';
@@ -370,13 +370,22 @@ if(path==='/sync/recurring-payments'&&['GET','POST'].includes(req.method)){
  const id='recurring-v2';
  if(req.method==='GET'){
   const row=await db.prepare('SELECT data,version FROM plans WHERE household_id=? AND id=?').bind(u.household_id,id).first();
-  return out({household:u.household_id,version:row?.version||0,records:row?JSON.parse(row.data):[]});
+  const stored=row?JSON.parse(row.data):[];
+  return out({household:u.household_id,version:row?.version||0,
+   records:Array.isArray(stored)?stored:stored.records,decisions:stored.decisions||{}});
  }
  const body=JSON.parse(await readText(req,500000));
  if(!body||!Number.isSafeInteger(body.version)||body.version<0||!validRecurringSnapshot(body.records))
   return out({error:'Invalid recurring payments'},400);
  if(body.household!==u.household_id)return out({error:'Wrong household'},403);
- const data=JSON.stringify(body.records);
+ if(body.decisions!==undefined&&!validRecurringDecisions(body.decisions))
+  return out({error:'Invalid recurring decisions'},400);
+ const previous=await db.prepare('SELECT data FROM plans WHERE household_id=? AND id=? AND version=?')
+  .bind(u.household_id,id,body.version).first();
+ const saved=previous?JSON.parse(previous.data):null;
+ const decisions=mergeRecurringDecisions(body.decisions,saved?.decisions);
+ if(!validRecurringDecisions(decisions))return out({error:'Too many recurring decisions'},400);
+ const data=JSON.stringify({records:body.records,decisions});
  const row=body.version===0
   ?await db.prepare('INSERT INTO plans(household_id,id,data,version,deleted) VALUES(?,?,?,1,0) ON CONFLICT(household_id,id) DO NOTHING RETURNING version').bind(u.household_id,id,data).first()
   :await db.prepare('UPDATE plans SET data=?,version=version+1 WHERE household_id=? AND id=? AND version=? RETURNING version').bind(data,u.household_id,id,body.version).first();

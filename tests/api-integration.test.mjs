@@ -315,10 +315,20 @@ test('shares recurring payments within a household and rejects stale versions an
  assert.equal((await request(path)).status,401);
  const initial={version:0,household,records:[payment]};
  assert.equal((await request(path,{token:first,body:initial})).status,200);
- assert.deepEqual(await (await request(path,{token:partner})).json(),{household,version:1,records:[payment]});
+ assert.deepEqual(await (await request(path,{token:partner})).json(),{household,version:1,records:[payment],decisions:{}});
  assert.equal((await request(path,{token:partner,body:initial})).status,409);
  assert.equal((await request(path,{token:partner,body:{...initial,version:1,records:[payment,{...payment,id:crypto.randomUUID()}]}})).status,400);
  assert.deepEqual((await (await request(path,{token:outsider})).json()).records,[]);
  assert.equal((await request(path,{token:outsider,body:initial})).status,403);
+ await env.DB.prepare('UPDATE plans SET data=? WHERE household_id=? AND id=?')
+  .bind(JSON.stringify([payment]),household,'recurring-v2').run();
+ assert.deepEqual((await (await request(path,{token:partner})).json()).decisions,{});
+ const key=JSON.stringify(['pojisteni','','Bydlení','','']);
+ const ignored={ignored:true,through:'2026-12-01'};
+ assert.equal((await request(path,{token:first,body:{...initial,version:1,decisions:{[key]:ignored}}})).status,200);
+ assert.deepEqual((await (await request(path,{token:partner})).json()).decisions,{[key]:ignored});
+ assert.equal((await request(path,{token:partner,body:{...initial,version:2,decisions:{[key]:{ignored:false,through:'2027-01-01'}}}})).status,200);
+ assert.equal((await request(path,{token:first,body:{...initial,version:3}})).status,200);
+ assert.deepEqual((await (await request(path,{token:partner})).json()).decisions,{[key]:{ignored:true,through:'2027-01-01'}});
  assert.equal((await (await request('/sync/settings',{token:first})).json()).plans,null);
 });
