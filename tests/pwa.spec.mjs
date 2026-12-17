@@ -947,3 +947,24 @@ test('shares ignored recurring suggestions with a second household profile',asyn
   expect(await partner.evaluate(()=>db.expenses.length)).toBe(3);
  }finally{await second.close();}
 });
+
+test('keeps household expenses apart from savings and internal transfers',async({page})=>{
+ await page.goto('/');
+ await openVault(page);
+ await page.evaluate(()=>{
+  db.expenses=[
+   {id:crypto.randomUUID(),date:'2025-02-01',amount:400,cat:'Bydlení',note:'Oprava',type:'Majetkové investice'},
+   {id:crypto.randomUUID(),date:'2025-02-05',amount:250,cat:'Ostatní',note:'Jednorázový nákup ETF',type:'Spoření'},
+  ];
+  db.transfers=[{id:crypto.randomUUID(),date:'2025-02-07',amount:900,note:'Interní převod'}];
+  db.recurringV2=[{id:crypto.randomUUID(),name:'Penzijní',cat:'Spoření',due:'2025-02-01',
+   changes:[{from:'2025-02-01',cents:120000,interval:{unit:'year',count:1},status:'active'}],links:[]}];
+  render();
+ });
+ await page.getByText('Nákladovost a spoření · 2025-02',{exact:true}).click();
+ await expect(page.getByText('Celková měsíční potřeba peněz').locator('..')).toContainText('500,00');
+ await expect(page.getByText('Pravidelné spoření a investování',{exact:true}).locator('..')).toContainText('100,00');
+ await expect(page.getByText(/Spoření ve vybraném období/)).toContainText('250,00');
+ await expect(page.locator('#expenseStructure')).not.toContainText('Spoření');
+ expect(await page.evaluate(()=>convertType(db.expenses[0]))).toBe('Nepravidelné plánované');
+});

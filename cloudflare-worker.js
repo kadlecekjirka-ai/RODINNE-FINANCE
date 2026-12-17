@@ -1,3 +1,4 @@
+import {expenseCharacters,migrateExpenseCharacter} from './expense-characters.js';
 import {validInventorySettings} from './product-inventory.js';
 import {version} from './package.json';
 import {validRecurringSnapshot,validRecurringDecisions,mergeRecurringDecisions} from './recurring-payments.js';
@@ -362,9 +363,9 @@ if(hashes.length)await db.batch([...new Set(hashes)].map(h=>db.prepare("INSERT I
 return out({stored:true});
 }
 if(path==='/sync/import-rules'&&['GET','POST'].includes(req.method)){
-if(req.method==='GET'){const rows=await db.prepare("SELECT id,data FROM import_rules WHERE household_id=? AND id LIKE 'rule:%' AND id>? ORDER BY id LIMIT 500").bind(u.household_id,new URL(req.url).searchParams.get('after')||'').all();return out(rows.results.map(r=>({id:r.id,data:JSON.parse(r.data)})));}
+if(req.method==='GET'){const rows=await db.prepare("SELECT id,data FROM import_rules WHERE household_id=? AND id LIKE 'rule:%' AND (?=1 OR id NOT LIKE 'rule:type:%') AND id>? ORDER BY id LIMIT 500").bind(u.household_id,Number(new URL(req.url).searchParams.get('types')==='1'),new URL(req.url).searchParams.get('after')||'').all();return out(rows.results.map(r=>({id:r.id,data:JSON.parse(r.data)})));}
 const raw=await readText(req,50000);
-const rules=JSON.parse(raw);if(!Array.isArray(rules)||rules.length>100||rules.some(r=>!r||!/^rule:(cat|split):[a-f0-9]{64}$/.test(r.id)||!(r.id.startsWith('rule:cat:')?typeof r.data==='string'&&r.data.length<=200:typeof r.data==='number'&&Number.isFinite(r.data)&&r.data>=0&&r.data<=1e9)))return out({error:'Invalid rules'},400);
+const rules=JSON.parse(raw);if(!Array.isArray(rules)||rules.length>100||rules.some(r=>!r||!/^rule:(cat|split|type):[a-f0-9]{64}$/.test(r.id)||!(r.id.startsWith('rule:cat:')?typeof r.data==='string'&&r.data.length<=200:r.id.startsWith('rule:type:')?expenseCharacters.includes(migrateExpenseCharacter(r.data)):typeof r.data==='number'&&Number.isFinite(r.data)&&r.data>=0&&r.data<=1e9)))return out({error:'Invalid rules'},400);
 if(rules.length)await db.batch(rules.map(r=>db.prepare("INSERT INTO import_rules(household_id,id,data,version,deleted) VALUES(?,?,?,1,0) ON CONFLICT(household_id,id) DO UPDATE SET data=excluded.data,version=import_rules.version+1").bind(u.household_id,r.id,JSON.stringify(r.data))));
 return out({stored:true});
 }

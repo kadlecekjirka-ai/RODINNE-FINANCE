@@ -347,3 +347,14 @@ test('shares inventory settings through the household with version checks',async
  assert.deepEqual(await (await request(path,{token:second})).json(),{household,version:1,data});
  assert.equal((await request(path,{token:second,body:{household,version:0,data}})).status,409);
 });
+
+test('shares confirmed bank expense characters with compatible clients',async()=>{
+ const {env,request,payload,login}=fixture();
+ assert.equal((await request('/setup',{body:{...payload,setup:env.SETUP_SECRET}})).status,201);
+ const token=await login(payload);
+ const type={id:'rule:type:'+'a'.repeat(64),data:'Spoření'};
+ const split={id:'rule:split:'+'b'.repeat(64),data:0};
+ assert.equal((await request('/sync/import-rules',{token,body:[type,split]})).status,200);
+ assert.deepEqual(await (await request('/sync/import-rules',{token})).json(),[split]);
+ assert.deepEqual(await (await request('/sync/import-rules?types=1',{token})).json(),[split,type]);
+});

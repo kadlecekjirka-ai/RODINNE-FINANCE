@@ -9,7 +9,7 @@ export const vehicleTypes = Object.freeze({
  'Dálniční známka':'Pravidelné fixní',
  'STK a emise':'Nepravidelné plánované',
  'Neočekávané opravy':'Mimořádné',
- 'Nákup automobilu':'Majetkové investice',
+ 'Nákup automobilu':'Nepravidelné plánované',
 });
 export const vehicleNames = ['Ford Transit Custom','Volkswagen ID.3','Ostatní'];
 export const vehicleSubcategories = Object.keys(vehicleTypes);
