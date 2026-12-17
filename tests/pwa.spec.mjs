@@ -968,3 +968,21 @@ test('keeps household expenses apart from savings and internal transfers',async(
  await expect(page.locator('#expenseStructure')).not.toContainText('Spoření');
  expect(await page.evaluate(()=>convertType(db.expenses[0]))).toBe('Nepravidelné plánované');
 });
+
+test('prefills necessity independently of expense character and shows the chosen value in the overview',async({page})=>{
+ await page.goto('/');
+ await openVault(page);
+ await page.getByRole('button',{name:'Výdaje',exact:true}).click();
+ await page.locator('select[name="cat"]').selectOption('Dovolená');
+ const necessity=page.locator('select[name="necessity"]');
+ await expect(necessity).toHaveValue('optional');
+ await necessity.selectOption('necessary');
+ await page.locator('input[name="amount"]').fill('123');
+ await page.getByRole('textbox',{name:'Poznámka',exact:true}).fill('Test nezbytnosti');
+ await page.getByRole('button',{name:'Uložit',exact:true}).click();
+ await expect.poll(()=>page.evaluate(()=>db.expenses[0]?.necessity)).toBe('necessary');
+ await page.getByRole('button',{name:'Přehled',exact:true}).click();
+ await page.getByText('Nezbytnost výdajů',{exact:true}).click();
+ await page.getByText(/Nezbytné · 123/).click();
+ await expect(page.getByText(/Test nezbytnosti/)).toBeVisible();
+});

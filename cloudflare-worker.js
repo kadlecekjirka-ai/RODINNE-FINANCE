@@ -62,7 +62,7 @@ const caller=req.headers.get('Origin');
 if(caller&&caller!==origin)return out({error:'Origin not allowed'},403);
 if(req.method==='OPTIONS')return new Response(null,{status:204,headers});
 if(!env.AUTH_SECRET||env.AUTH_SECRET.length<32)return out({error:'Configuration'},503);
-if(path==='/'&&req.method==='GET')return out({version,productInventory:true,recurringPayments:true,vehicleExpenses:true,statementMonths:true,accountUsernames:true});
+if(path==='/'&&req.method==='GET')return out({version,expenseNecessity:true,productInventory:true,recurringPayments:true,vehicleExpenses:true,statementMonths:true,accountUsernames:true});
 const db=env.DB;
 try{
 if(path==='/admin-recovery'&&req.method==='POST'){

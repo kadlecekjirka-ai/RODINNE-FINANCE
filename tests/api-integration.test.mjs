@@ -358,3 +358,19 @@ test('shares confirmed bank expense characters with compatible clients',async()=
  assert.deepEqual(await (await request('/sync/import-rules',{token})).json(),[split]);
  assert.deepEqual(await (await request('/sync/import-rules?types=1',{token})).json(),[split,type]);
 });
+
+test('preserves necessity when an older client edits the same expense',async()=>{
+ const {env,request,payload,login}=fixture();
+ assert.equal((await request('/setup',{body:{...payload,setup:env.SETUP_SECRET}})).status,201);
+ const token=await login(payload), id=crypto.randomUUID();
+ const expense={id,amount:80,date:'2026-03-01',cat:'Ostatní',note:'Původní',person:'',type:'Jednorázové'};
+ const save=(version,data)=>request('/sync/expenses',{token,body:{id,version,deleted:false,data}});
+ assert.equal((await save(0,{...expense,necessity:'optional'})).status,200);
+ const old=(await (await request('/sync/expenses',{token})).json())[0];
+ assert.equal(old.data.necessity,undefined);
+ assert.equal((await save(old.version,{...old.data,note:'Upraveno'})).status,200);
+ const current=(await (await request('/sync/expenses?necessity=1',{token})).json())[0];
+ assert.equal(current.data.necessity,'optional');
+ assert.equal(current.data.note,'Upraveno');
+ assert.equal((await save(current.version,{...current.data,necessity:'invalid'})).status,400);
+});
