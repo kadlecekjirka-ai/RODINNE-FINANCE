@@ -14,3 +14,14 @@ export function savingsBreakdown(expenses,plans){
  const isSavings=expense=>expense.type==='Spoření'||savingsPlans.has(linked.get(expense.id));
  return {isSavings,savingsPlans};
 }
+
+export const necessityLabels={necessary:'Nezbytné',optional:'Volitelné',unknown:'Nerozlišené'};
+export function expenseNecessity(category,subcategory,defaults={},explicit){
+ if(Object.hasOwn(necessityLabels,explicit))return explicit;
+ const configured=defaults[JSON.stringify([category,subcategory||''])]??defaults[JSON.stringify([category,''])];
+ if(Object.hasOwn(necessityLabels,configured))return configured;
+ const key=(subcategory||category||'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
+ if(/hypotek|najem|elektrin|povinne ruceni|stk a emise/.test(key)||key==='energie')return 'necessary';
+ if(/netflix|dovolen/.test(key)||key==='predplatne')return 'optional';
+ return 'unknown';
+}

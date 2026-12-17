@@ -3,6 +3,7 @@ export const defaultCategories = ['Bydlení','Potraviny','Automobily','Energie',
 export function sharedExpense(e, vehicleFields=()=>({})){
  return {
   id:e.id,amount:e.amount,date:e.date,cat:e.cat??'',note:e.note??'',type:e.type??'',person:e.person??'',
+  ...(e.necessity?{necessity:e.necessity}:{}),
   ...(e.receiptId?{receiptId:e.receiptId}:{}),
   ...(/^[a-f0-9]{64}$/.test(e.bankCode||'')?{bankCode:e.bankCode}:{}),
   ...vehicleFields(e),

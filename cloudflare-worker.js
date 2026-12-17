@@ -1,4 +1,4 @@
-import {expenseCharacters,migrateExpenseCharacter} from './expense-characters.js';
+import {expenseCharacters,migrateExpenseCharacter,necessityLabels} from './expense-characters.js';
 import {validInventorySettings} from './product-inventory.js';
 import {version} from './package.json';
 import {validRecurringSnapshot,validRecurringDecisions,mergeRecurringDecisions} from './recurring-payments.js';
@@ -441,6 +441,7 @@ const includeVehicles=new URL(req.url).searchParams.get('vehicle')==='1';
 return out(rows.results.map(r=>{
  const data=JSON.parse(r.data);
  if(!includeVehicles){delete data.subcategory;delete data.vehicle;}
+ if(new URL(req.url).searchParams.get('necessity')!=='1')delete data.necessity;
  return {...r,data};
 }));
 }
@@ -453,6 +454,15 @@ if(!b.deleted){
 if(typeof d.amount!=='number'||!Number.isFinite(d.amount)||d.amount<=0||d.amount>1e9||typeof d.date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(d.date))return out({error:'Invalid expense'},400);
 clean.amount=d.amount;clean.date=d.date;
 for(const k of ['cat','note','type','person']){if(typeof (d[k]??'')!=='string'||(d[k]??'').length>2000)return out({error:'Invalid field'},400);clean[k]=d[k]??'';}
+}
+if(!b.deleted&&d.necessity!==undefined){
+ if(!Object.hasOwn(necessityLabels,d.necessity))return out({error:'Invalid expense necessity'},400);
+ clean.necessity=d.necessity;
+}else if(!b.deleted&&v>0){
+ const previous=await db.prepare('SELECT data FROM expenses WHERE household_id=? AND id=? AND version=?')
+  .bind(u.household_id,id,v).first();
+ const necessity=previous&&JSON.parse(previous.data).necessity;
+ if(Object.hasOwn(necessityLabels,necessity))clean.necessity=necessity;
 }
 if(!b.deleted&&d.receiptId){if(typeof d.receiptId!=='string'||!/^[a-f0-9-]{36}$/i.test(d.receiptId))return out({error:'Invalid receipt link'},400);clean.receiptId=d.receiptId;}
 if(!b.deleted&&d.bankCode){if(typeof d.bankCode!=='string'||!/^[a-f0-9]{64}$/.test(d.bankCode))return out({error:'Invalid transaction fingerprint'},400);clean.bankCode=d.bankCode;}

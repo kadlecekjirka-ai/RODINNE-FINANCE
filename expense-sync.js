@@ -1,6 +1,6 @@
 (()=>{if(!window.rfApiOrigin)return;const api=window.rfApiOrigin,key='rf-sync-v1';let busy=false;const el=document.createElement('div');document.getElementById('rfAdvancedControls').append(el);const btn=document.createElement('button'),status=document.createElement('span');btn.textContent='Zapnout / synchronizovat výdaje';el.append(btn,status);const msg=s=>status.textContent=' · '+s;const {sharedExpense,initializeHousehold}=window.rfHouseholdSync;
 const clean=e=>sharedExpense(e,window.rfVehicles?.vehicleFields);
-const withVehicles=path=>path.startsWith('/sync/expenses?')?path+'&vehicle=1':path;
+const withVehicles=path=>path.startsWith('/sync/expenses?')?path+'&vehicle=1&necessity=1':path;
 const wire=data=>data.cat===window.rfVehicles.automobileCategory?{...data,subcategory:data.subcategory||'',vehicle:data.vehicle||''}:data;
 let activationStatus=document.createElement('span');
 activationStatus.setAttribute('role','status');
